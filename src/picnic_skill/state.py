@@ -1,3 +1,4 @@
+import json
 import os
 import sqlite3
 import threading
@@ -15,6 +16,7 @@ class PendingAction:
     product: ProductSnapshot
     quantity: int | None
     expires_at: int
+    candidates: tuple[ProductSnapshot, ...] = ()
 
 
 class StateStore:
@@ -50,6 +52,17 @@ class StateStore:
                 )
                 """
             )
+            columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(pending_actions)")
+            }
+            if "candidates_json" not in columns:
+                connection.execute(
+                    """
+                    ALTER TABLE pending_actions
+                    ADD COLUMN candidates_json TEXT NOT NULL DEFAULT '[]'
+                    """
+                )
         if self.path.exists():
             os.chmod(self.path, 0o600)
 
@@ -77,16 +90,87 @@ class StateStore:
                 return False
             return True
 
-    def save_quantity(self, user_key, session_key, search_term, product, expires_at):
+    def save_quantity(
+        self, user_key, session_key, search_term, product, quantity, expires_at
+    ):
         self._save(
             user_key,
             session_key,
             "quantity",
             search_term,
             product,
-            None,
+            quantity,
             expires_at,
         )
+
+    def save_choices(
+        self, user_key, session_key, search_term, candidates, quantity, expires_at
+    ):
+        self._save(
+            user_key,
+            session_key,
+            "choose",
+            search_term,
+            candidates[0],
+            quantity,
+            expires_at,
+            candidates,
+        )
+
+    def select_candidate(self, user_key, session_key, choice_number):
+        now = int(self.now())
+        with self._lock, self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                """
+                SELECT * FROM pending_actions
+                WHERE user_key = ? AND session_key = ?
+                """,
+                (user_key, session_key),
+            ).fetchone()
+            if row is None or row["status"] != "choose" or row["expires_at"] <= now:
+                connection.execute(
+                    "DELETE FROM pending_actions WHERE user_key = ? AND session_key = ?",
+                    (user_key, session_key),
+                )
+                return None
+            candidates = self._candidates_from_row(row)
+            if choice_number < 1 or choice_number > len(candidates):
+                return None
+            product = candidates[choice_number - 1]
+            cursor = connection.execute(
+                """
+                UPDATE pending_actions
+                SET status = 'quantity',
+                    product_id = ?,
+                    product_name = ?,
+                    brand = ?,
+                    format = ?,
+                    price_cents = ?,
+                    candidates_json = '[]'
+                WHERE user_key = ? AND session_key = ? AND status = 'choose'
+                    AND expires_at > ?
+                """,
+                (
+                    product.product_id,
+                    product.name,
+                    product.brand,
+                    product.format,
+                    product.price_cents,
+                    user_key,
+                    session_key,
+                    now,
+                ),
+            )
+            if cursor.rowcount != 1:
+                return None
+            return PendingAction(
+                status="quantity",
+                search_term=row["search_term"],
+                product=product,
+                quantity=row["quantity"],
+                expires_at=row["expires_at"],
+            )
 
     def save_confirmation(
         self, user_key, session_key, search_term, product, quantity, expires_at
@@ -103,7 +187,8 @@ class StateStore:
                     format = ?,
                     price_cents = ?,
                     quantity = ?,
-                    expires_at = ?
+                    expires_at = ?,
+                    candidates_json = '[]'
                 WHERE user_key = ? AND session_key = ? AND status = 'quantity'
                     AND expires_at > ?
                 """,
@@ -131,14 +216,30 @@ class StateStore:
         product,
         quantity,
         expires_at,
+        candidates=(),
     ):
+        candidates_json = json.dumps(
+            [
+                {
+                    "product_id": candidate.product_id,
+                    "name": candidate.name,
+                    "brand": candidate.brand,
+                    "format": candidate.format,
+                    "price_cents": candidate.price_cents,
+                }
+                for candidate in candidates
+            ],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
         with self._lock, self._connect() as connection:
             connection.execute(
                 """
                 INSERT INTO pending_actions (
                     user_key, session_key, status, search_term, product_id,
-                    product_name, brand, format, price_cents, quantity, expires_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    product_name, brand, format, price_cents, quantity, expires_at,
+                    candidates_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (user_key, session_key) DO UPDATE SET
                     status = excluded.status,
                     search_term = excluded.search_term,
@@ -148,7 +249,8 @@ class StateStore:
                     format = excluded.format,
                     price_cents = excluded.price_cents,
                     quantity = excluded.quantity,
-                    expires_at = excluded.expires_at
+                    expires_at = excluded.expires_at,
+                    candidates_json = excluded.candidates_json
                 """,
                 (
                     user_key,
@@ -162,6 +264,7 @@ class StateStore:
                     product.price_cents,
                     quantity,
                     expires_at,
+                    candidates_json,
                 ),
             )
 
@@ -183,7 +286,14 @@ class StateStore:
                     (user_key, session_key),
                 )
                 return None
-            return self._pending_from_row(row)
+            try:
+                return self._pending_from_row(row)
+            except (TypeError, ValueError, KeyError):
+                connection.execute(
+                    "DELETE FROM pending_actions WHERE user_key = ? AND session_key = ?",
+                    (user_key, session_key),
+                )
+                return None
 
     def claim_confirmation(self, user_key, session_key):
         now = int(self.now())
@@ -249,4 +359,17 @@ class StateStore:
             ),
             quantity=row["quantity"],
             expires_at=row["expires_at"],
+            candidates=StateStore._candidates_from_row(row),
         )
+
+    @staticmethod
+    def _candidates_from_row(row):
+        values = json.loads(row["candidates_json"] or "[]")
+        if not isinstance(values, list):
+            raise ValueError("Stored Picnic candidates are invalid")
+        candidates = []
+        for value in values:
+            if not isinstance(value, dict):
+                raise ValueError("Stored Picnic candidate is invalid")
+            candidates.append(ProductSnapshot(**value))
+        return tuple(candidates)

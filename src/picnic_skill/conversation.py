@@ -68,35 +68,91 @@ class PicnicConversation:
                 should_end_session=False,
             )
         try:
-            product = self.gateway.lookup(term)
+            products = self.gateway.search(term)
         except PicnicOperationError:
             self.state_store.discard_pending(user_key, session_key)
             return ConversationResponse(
                 "Je n'ai pas pu rechercher ce produit auprès de Picnic. Rien n'a été ajouté."
             )
-        if product is None:
+        if not products:
             self.state_store.discard_pending(user_key, session_key)
             return ConversationResponse(
                 "Je n'ai trouvé aucun produit correspondant chez Picnic. Rien n'a été ajouté."
             )
+        quantity = self._parse_quantity(quantity_value)
+        expires_at = int(self.now()) + self.pending_lifetime_seconds
+        if len(products) > 1:
+            self.state_store.save_choices(
+                user_key,
+                session_key,
+                term,
+                products[:3],
+                quantity,
+                expires_at,
+            )
+            return ConversationResponse(
+                self._choice_prompt(products[:3], quantity),
+                elicit_slot="choice",
+                should_end_session=False,
+            )
+        product = products[0]
         self.state_store.save_quantity(
             user_key,
             session_key,
             term,
             product,
-            int(self.now()) + self.pending_lifetime_seconds,
+            quantity,
+            expires_at,
         )
         pending = PendingAction(
             status="quantity",
             search_term=term,
             product=product,
-            quantity=None,
-            expires_at=int(self.now()) + self.pending_lifetime_seconds,
+            quantity=quantity,
+            expires_at=expires_at,
         )
         return self._handle_quantity(user_key, session_key, pending, quantity_value)
 
+    def choose_product(self, user_id, session_id, choice_value, quantity_value=None):
+        scope = self._scope(user_id, session_id)
+        if scope is None:
+            return ConversationResponse(
+                "Je ne peux pas associer ce choix à une session Alexa. Rien n'a été ajouté."
+            )
+        user_key, session_key = scope
+        pending = self.state_store.get_pending(user_key, session_key)
+        if pending is not None and pending.status == "quantity":
+            return self._handle_quantity(
+                user_key, session_key, pending, quantity_value
+            )
+        if pending is None or pending.status != "choose":
+            return ConversationResponse(
+                "Aucun choix de produit n'est en attente. Recommencez la recherche."
+            )
+        choice = self._parse_choice(choice_value, len(pending.candidates))
+        if choice is None:
+            return ConversationResponse(
+                f"Dites le numéro du produit, entre 1 et {len(pending.candidates)}.",
+                elicit_slot="choice",
+                should_end_session=False,
+            )
+        selected = self.state_store.select_candidate(
+            user_key, session_key, choice
+        )
+        if selected is None:
+            return ConversationResponse(
+                "Ce choix a expiré. Recommencez la recherche. Rien n'a été ajouté."
+            )
+        if quantity_value is None and selected.quantity is not None:
+            quantity_value = str(selected.quantity)
+        return self._handle_quantity(
+            user_key, session_key, selected, quantity_value
+        )
+
     def _handle_quantity(self, user_key, session_key, pending, quantity_value):
         quantity = self._parse_quantity(quantity_value)
+        if quantity is None and quantity_value is None:
+            quantity = pending.quantity
         if quantity is None:
             return ConversationResponse(
                 f"{self._describe(pending.product)} Combien en voulez-vous ? "
@@ -200,6 +256,18 @@ class PicnicConversation:
             return None
         return quantity
 
+    @staticmethod
+    def _parse_choice(value, candidate_count):
+        if not isinstance(value, str) or not value.isdecimal():
+            return None
+        try:
+            choice = int(value)
+        except ValueError:
+            return None
+        if choice < 1 or choice > candidate_count:
+            return None
+        return choice
+
     def _scope(self, user_id, session_id):
         if not isinstance(user_id, str) or not user_id:
             return None
@@ -240,6 +308,28 @@ class PicnicConversation:
         if product.price_cents is not None:
             text += f", le total indicatif est de {cls._format_price(product.price_cents * quantity)}"
         text += ". Voulez-vous ajouter ce produit exact au panier ? Dites oui ou non."
+        return text
+
+    @classmethod
+    def _choice_prompt(cls, products, quantity):
+        descriptions = []
+        for index, product in enumerate(products, start=1):
+            details = f"Option {index}. {product.name}"
+            if product.brand:
+                details += f", marque {product.brand}"
+            if product.format:
+                details += f", format {product.format}"
+            if product.price_cents is None:
+                details += ", prix indisponible"
+            else:
+                details += f", {cls._format_price(product.price_cents)} l'unité"
+            descriptions.append(details)
+        text = "J'ai trouvé plusieurs produits : " + ". ".join(descriptions) + ". "
+        if quantity is not None:
+            unit = "unité" if quantity == 1 else "unités"
+            text += f"Vous avez demandé {quantity} {unit}. "
+        choices = " ou ".join(str(index) for index in range(1, len(products) + 1))
+        text += f"Lequel choisissez-vous ? Dites le numéro {choices}."
         return text
 
     @staticmethod

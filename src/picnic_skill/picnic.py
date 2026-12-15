@@ -14,6 +14,8 @@ from python_picnic_api2 import (
 )
 from python_picnic_api2.exceptions import PicnicAPIError, PicnicParseError
 
+MAX_SEARCH_RESULTS = 3
+
 
 class PicnicOperationError(Exception):
     pass
@@ -117,17 +119,34 @@ class PicnicGateway:
         self.client_factory = client_factory or PicnicAPI
         self._lock = threading.RLock()
 
-    def lookup(self, search_term: str):
+    def search(self, search_term: str):
         def operation(client):
             results = client.search(search_term).items
             if not results:
-                return None
-            product_id = getattr(results[0], "id", None)
-            if not isinstance(product_id, str) or not product_id:
-                raise PicnicProductUnavailable()
-            return self._read_article(client, product_id)
+                return []
+            products = []
+            seen_ids = set()
+            for result in results:
+                if len(products) >= MAX_SEARCH_RESULTS:
+                    break
+                product_id = getattr(result, "id", None)
+                if not isinstance(product_id, str) or not product_id:
+                    continue
+                if product_id in seen_ids:
+                    continue
+                seen_ids.add(product_id)
+                try:
+                    product = self._read_article(client, product_id)
+                except PicnicProductUnavailable:
+                    continue
+                products.append(product)
+            return products
 
         return self._run(operation)
+
+    def lookup(self, search_term: str):
+        products = self.search(search_term)
+        return products[0] if products else None
 
     def get_article(self, product_id: str):
         return self._run(lambda client: self._read_article(client, product_id))
