@@ -1,0 +1,11 @@
+.git
+.env
+.env.*
+/data
+*.sqlite3*
+picnic-session.json
+__pycache__/
+.pytest_cache/
+.venv/
+tests/
+README.md
