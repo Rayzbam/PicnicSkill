@@ -1,0 +1,252 @@
+import os
+import sqlite3
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from picnic_skill.picnic import ProductSnapshot
+
+
+@dataclass(frozen=True)
+class PendingAction:
+    status: str
+    search_term: str
+    product: ProductSnapshot
+    quantity: int | None
+    expires_at: int
+
+
+class StateStore:
+    def __init__(self, path: Path, now=None):
+        self.path = Path(path)
+        self.now = now or time.time
+        self._lock = threading.RLock()
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with self._connect() as connection:
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS used_requests (
+                    request_id TEXT PRIMARY KEY,
+                    created_at INTEGER NOT NULL
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS pending_actions (
+                    user_key TEXT NOT NULL,
+                    session_key TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    search_term TEXT NOT NULL,
+                    product_id TEXT NOT NULL,
+                    product_name TEXT NOT NULL,
+                    brand TEXT,
+                    format TEXT,
+                    price_cents INTEGER,
+                    quantity INTEGER,
+                    expires_at INTEGER NOT NULL,
+                    PRIMARY KEY (user_key, session_key)
+                )
+                """
+            )
+        if self.path.exists():
+            os.chmod(self.path, 0o600)
+
+    def _connect(self):
+        connection = sqlite3.connect(self.path, timeout=5)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout = 5000")
+        return connection
+
+    def claim_request(self, request_id: str, retention_seconds: int = 86400) -> bool:
+        if not request_id or len(request_id) > 256:
+            return False
+        now = int(self.now())
+        with self._lock, self._connect() as connection:
+            connection.execute(
+                "DELETE FROM used_requests WHERE created_at < ?",
+                (now - retention_seconds,),
+            )
+            try:
+                connection.execute(
+                    "INSERT INTO used_requests (request_id, created_at) VALUES (?, ?)",
+                    (request_id, now),
+                )
+            except sqlite3.IntegrityError:
+                return False
+            return True
+
+    def save_quantity(self, user_key, session_key, search_term, product, expires_at):
+        self._save(
+            user_key,
+            session_key,
+            "quantity",
+            search_term,
+            product,
+            None,
+            expires_at,
+        )
+
+    def save_confirmation(
+        self, user_key, session_key, search_term, product, quantity, expires_at
+    ):
+        now = int(self.now())
+        with self._lock, self._connect() as connection:
+            cursor = connection.execute(
+                """
+                UPDATE pending_actions
+                SET status = 'confirm',
+                    product_id = ?,
+                    product_name = ?,
+                    brand = ?,
+                    format = ?,
+                    price_cents = ?,
+                    quantity = ?,
+                    expires_at = ?
+                WHERE user_key = ? AND session_key = ? AND status = 'quantity'
+                    AND expires_at > ?
+                """,
+                (
+                    product.product_id,
+                    product.name,
+                    product.brand,
+                    product.format,
+                    product.price_cents,
+                    quantity,
+                    expires_at,
+                    user_key,
+                    session_key,
+                    now,
+                ),
+            )
+            return cursor.rowcount == 1
+
+    def _save(
+        self,
+        user_key,
+        session_key,
+        status,
+        search_term,
+        product,
+        quantity,
+        expires_at,
+    ):
+        with self._lock, self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO pending_actions (
+                    user_key, session_key, status, search_term, product_id,
+                    product_name, brand, format, price_cents, quantity, expires_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (user_key, session_key) DO UPDATE SET
+                    status = excluded.status,
+                    search_term = excluded.search_term,
+                    product_id = excluded.product_id,
+                    product_name = excluded.product_name,
+                    brand = excluded.brand,
+                    format = excluded.format,
+                    price_cents = excluded.price_cents,
+                    quantity = excluded.quantity,
+                    expires_at = excluded.expires_at
+                """,
+                (
+                    user_key,
+                    session_key,
+                    status,
+                    search_term,
+                    product.product_id,
+                    product.name,
+                    product.brand,
+                    product.format,
+                    product.price_cents,
+                    quantity,
+                    expires_at,
+                ),
+            )
+
+    def get_pending(self, user_key, session_key):
+        now = int(self.now())
+        with self._lock, self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT * FROM pending_actions
+                WHERE user_key = ? AND session_key = ?
+                """,
+                (user_key, session_key),
+            ).fetchone()
+            if row is None:
+                return None
+            if row["expires_at"] <= now:
+                connection.execute(
+                    "DELETE FROM pending_actions WHERE user_key = ? AND session_key = ?",
+                    (user_key, session_key),
+                )
+                return None
+            return self._pending_from_row(row)
+
+    def claim_confirmation(self, user_key, session_key):
+        now = int(self.now())
+        with self._lock, self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                """
+                SELECT * FROM pending_actions
+                WHERE user_key = ? AND session_key = ?
+                """,
+                (user_key, session_key),
+            ).fetchone()
+            if row is None or row["status"] != "confirm" or row["expires_at"] <= now:
+                connection.execute(
+                    "DELETE FROM pending_actions WHERE user_key = ? AND session_key = ?",
+                    (user_key, session_key),
+                )
+                return None
+            cursor = connection.execute(
+                """
+                UPDATE pending_actions SET status = 'processing'
+                WHERE user_key = ? AND session_key = ? AND status = 'confirm'
+                """,
+                (user_key, session_key),
+            )
+            if cursor.rowcount != 1:
+                return None
+            return self._pending_from_row(row)
+
+    def complete_confirmation(self, user_key, session_key, succeeded):
+        status = "done" if succeeded else "failed"
+        with self._lock, self._connect() as connection:
+            connection.execute(
+                """
+                UPDATE pending_actions SET status = ?
+                WHERE user_key = ? AND session_key = ? AND status = 'processing'
+                """,
+                (status, user_key, session_key),
+            )
+
+    def discard_pending(self, user_key, session_key):
+        with self._lock, self._connect() as connection:
+            cursor = connection.execute(
+                """
+                DELETE FROM pending_actions
+                WHERE user_key = ? AND session_key = ? AND status != 'processing'
+                """,
+                (user_key, session_key),
+            )
+            return cursor.rowcount == 1
+
+    @staticmethod
+    def _pending_from_row(row):
+        return PendingAction(
+            status=row["status"],
+            search_term=row["search_term"],
+            product=ProductSnapshot(
+                product_id=row["product_id"],
+                name=row["product_name"],
+                brand=row["brand"],
+                format=row["format"],
+                price_cents=row["price_cents"],
+            ),
+            quantity=row["quantity"],
+            expires_at=row["expires_at"],
+        )

@@ -1,0 +1,198 @@
+import json
+import os
+import tempfile
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+
+import requests
+from python_picnic_api2 import (
+    Picnic2FAError,
+    Picnic2FARequired,
+    PicnicAPI,
+    PicnicAuthError,
+)
+from python_picnic_api2.exceptions import PicnicAPIError, PicnicParseError
+
+
+class PicnicOperationError(Exception):
+    pass
+
+
+class PicnicSessionUnavailable(PicnicOperationError):
+    pass
+
+
+class PicnicProductUnavailable(PicnicOperationError):
+    pass
+
+
+class PicnicProductChanged(PicnicOperationError):
+    pass
+
+
+def configure_request_timeout(session, timeout=(1, 2)):
+    original_request = session.request
+
+    def request_with_timeout(method, url, **kwargs):
+        kwargs.setdefault("timeout", timeout)
+        return original_request(method, url, **kwargs)
+
+    session.request = request_with_timeout
+
+
+@dataclass(frozen=True)
+class ProductSnapshot:
+    product_id: str
+    name: str
+    brand: str | None
+    format: str | None
+    price_cents: int | None
+
+
+@dataclass(frozen=True)
+class PicnicSession:
+    auth_token: str
+    device_id: str
+
+
+class PicnicSessionFile:
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self._lock = threading.RLock()
+
+    def load(self):
+        with self._lock:
+            try:
+                data = json.loads(self.path.read_text(encoding="utf-8"))
+                auth_token = data["auth_token"]
+                device_id = data["device_id"]
+            except FileNotFoundError:
+                return None
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                raise PicnicSessionUnavailable(
+                    "The stored Picnic session could not be read"
+                ) from error
+            if not isinstance(auth_token, str) or not auth_token:
+                raise PicnicSessionUnavailable("The stored Picnic session is invalid")
+            if not isinstance(device_id, str) or not device_id:
+                raise PicnicSessionUnavailable("The stored Picnic session is invalid")
+            os.chmod(self.path, 0o600)
+            return PicnicSession(auth_token=auth_token, device_id=device_id)
+
+    def save(self, session: PicnicSession):
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        payload = json.dumps(
+            {"auth_token": session.auth_token, "device_id": session.device_id},
+            separators=(",", ":"),
+        )
+        with self._lock:
+            handle, temporary_path = tempfile.mkstemp(
+                prefix=".picnic-session-", dir=self.path.parent
+            )
+            try:
+                os.chmod(temporary_path, 0o600)
+                with os.fdopen(handle, "w", encoding="utf-8") as file:
+                    file.write(payload)
+                    file.flush()
+                    os.fsync(file.fileno())
+                os.replace(temporary_path, self.path)
+                os.chmod(self.path, 0o600)
+            except OSError as error:
+                try:
+                    os.unlink(temporary_path)
+                except FileNotFoundError:
+                    pass
+                raise PicnicSessionUnavailable(
+                    "The Picnic session could not be stored securely"
+                ) from error
+
+
+class PicnicGateway:
+    def __init__(
+        self, session_file: PicnicSessionFile, country_code="FR", client_factory=None
+    ):
+        self.session_file = session_file
+        self.country_code = country_code
+        self.client_factory = client_factory or PicnicAPI
+        self._lock = threading.RLock()
+
+    def lookup(self, search_term: str):
+        def operation(client):
+            results = client.search(search_term).items
+            if not results:
+                return None
+            product_id = getattr(results[0], "id", None)
+            if not isinstance(product_id, str) or not product_id:
+                raise PicnicProductUnavailable()
+            return self._read_article(client, product_id)
+
+        return self._run(operation)
+
+    def get_article(self, product_id: str):
+        return self._run(lambda client: self._read_article(client, product_id))
+
+    def verify_current(self, expected: ProductSnapshot):
+        def operation(client):
+            current = self._read_article(client, expected.product_id)
+            if current != expected:
+                raise PicnicProductChanged()
+            return current
+
+        return self._run(operation)
+
+    def _run(self, operation):
+        with self._lock:
+            session = self.session_file.load()
+            if session is None:
+                raise PicnicSessionUnavailable("Picnic is not authenticated")
+            client = self.client_factory(
+                country_code=self.country_code,
+                auth_token=session.auth_token,
+                device_id=session.device_id,
+            )
+            configure_request_timeout(client.session)
+            try:
+                return operation(client)
+            except (
+                Picnic2FAError,
+                Picnic2FARequired,
+                PicnicAPIError,
+                PicnicAuthError,
+                PicnicParseError,
+                requests.RequestException,
+                OSError,
+            ) as error:
+                raise PicnicOperationError("Picnic request failed") from error
+            finally:
+                self.session_file.save(
+                    PicnicSession(
+                        auth_token=client.session.auth_token or session.auth_token,
+                        device_id=client.device_id,
+                    )
+                )
+
+    @staticmethod
+    def _read_article(client, product_id):
+        article = client.get_article(product_id)
+        if article is None or getattr(article, "id", None) != product_id:
+            raise PicnicProductUnavailable()
+        name = getattr(article, "name", None)
+        if not isinstance(name, str) or not name.strip():
+            raise PicnicProductUnavailable()
+        price = getattr(article, "price", None)
+        if isinstance(price, bool) or not isinstance(price, int) or price < 0:
+            price = None
+        brand = getattr(article, "producer", None)
+        format_value = getattr(article, "unit_quantity", None)
+        return ProductSnapshot(
+            product_id=product_id,
+            name=name.strip(),
+            brand=brand.strip() if isinstance(brand, str) and brand.strip() else None,
+            format=(
+                format_value.strip()
+                if isinstance(format_value, str) and format_value.strip()
+                else None
+            ),
+            price_cents=price,
+        )

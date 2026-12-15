@@ -1,0 +1,248 @@
+import hashlib
+import hmac
+import time
+from dataclasses import dataclass
+
+from picnic_skill.picnic import (
+    PicnicOperationError,
+    PicnicProductChanged,
+    PicnicProductUnavailable,
+    ProductSnapshot,
+)
+from picnic_skill.home_assistant import HomeAssistantServiceError
+from picnic_skill.state import PendingAction, StateStore
+
+
+@dataclass(frozen=True)
+class ConversationResponse:
+    text: str
+    elicit_slot: str | None = None
+    should_end_session: bool = True
+
+
+class PicnicConversation:
+    def __init__(
+        self,
+        gateway,
+        cart_adder,
+        state_store: StateStore,
+        hmac_key: bytes,
+        now=None,
+        pending_lifetime_seconds=600,
+        max_quantity=20,
+    ):
+        self.gateway = gateway
+        self.cart_adder = cart_adder
+        self.state_store = state_store
+        self.hmac_key = hmac_key
+        self.now = now or time.time
+        self.pending_lifetime_seconds = pending_lifetime_seconds
+        self.max_quantity = max_quantity
+
+    def add_product(self, user_id, session_id, search_term, quantity_value):
+        scope = self._scope(user_id, session_id)
+        if scope is None:
+            return ConversationResponse(
+                "Je ne peux pas associer cette demande à une session Alexa. Rien n'a été ajouté."
+            )
+        user_key, session_key = scope
+        term = search_term.strip() if isinstance(search_term, str) else ""
+        pending = self.state_store.get_pending(user_key, session_key)
+        if (
+            pending is not None
+            and pending.status == "quantity"
+            and (not term or self._normalize(term) == self._normalize(pending.search_term))
+        ):
+            return self._handle_quantity(
+                user_key, session_key, pending, quantity_value
+            )
+        self.state_store.discard_pending(user_key, session_key)
+        if len(term) > 120:
+            return ConversationResponse(
+                "La recherche est trop longue. Rien n'a été ajouté."
+            )
+        if not term:
+            return ConversationResponse(
+                "Quel produit souhaitez-vous chercher ?",
+                elicit_slot="product",
+                should_end_session=False,
+            )
+        try:
+            product = self.gateway.lookup(term)
+        except PicnicOperationError:
+            self.state_store.discard_pending(user_key, session_key)
+            return ConversationResponse(
+                "Je n'ai pas pu rechercher ce produit auprès de Picnic. Rien n'a été ajouté."
+            )
+        if product is None:
+            self.state_store.discard_pending(user_key, session_key)
+            return ConversationResponse(
+                "Je n'ai trouvé aucun produit correspondant chez Picnic. Rien n'a été ajouté."
+            )
+        self.state_store.save_quantity(
+            user_key,
+            session_key,
+            term,
+            product,
+            int(self.now()) + self.pending_lifetime_seconds,
+        )
+        pending = PendingAction(
+            status="quantity",
+            search_term=term,
+            product=product,
+            quantity=None,
+            expires_at=int(self.now()) + self.pending_lifetime_seconds,
+        )
+        return self._handle_quantity(user_key, session_key, pending, quantity_value)
+
+    def _handle_quantity(self, user_key, session_key, pending, quantity_value):
+        quantity = self._parse_quantity(quantity_value)
+        if quantity is None:
+            return ConversationResponse(
+                f"{self._describe(pending.product)} Combien en voulez-vous ? "
+                f"Donnez un nombre entre 1 et {self.max_quantity}.",
+                elicit_slot="quantity",
+                should_end_session=False,
+            )
+        try:
+            current = self.gateway.get_article(pending.product.product_id)
+        except PicnicOperationError:
+            self.state_store.discard_pending(user_key, session_key)
+            return ConversationResponse(
+                "Je n'ai pas pu vérifier à nouveau ce produit. Rien n'a été ajouté."
+            )
+        if current is None or current.product_id != pending.product.product_id:
+            self.state_store.discard_pending(user_key, session_key)
+            return ConversationResponse(
+                "Ce produit n'est plus disponible. Rien n'a été ajouté."
+            )
+        if not self.state_store.save_confirmation(
+            user_key,
+            session_key,
+            pending.search_term,
+            current,
+            quantity,
+            int(self.now()) + self.pending_lifetime_seconds,
+        ):
+            return ConversationResponse(
+                "La demande a expiré. Recommencez la recherche. Rien n'a été ajouté."
+            )
+        return ConversationResponse(
+            self._confirmation_prompt(current, quantity),
+            should_end_session=False,
+        )
+
+    def confirm(self, user_id, session_id):
+        scope = self._scope(user_id, session_id)
+        if scope is None:
+            return ConversationResponse(
+                "Je ne peux pas associer cette confirmation à une session Alexa. Rien n'a été ajouté."
+            )
+        user_key, session_key = scope
+        pending = self.state_store.claim_confirmation(user_key, session_key)
+        if pending is None or pending.quantity is None:
+            return ConversationResponse(
+                "Aucun produit exact n'attend votre confirmation. Rien n'a été ajouté."
+            )
+        try:
+            self.gateway.verify_current(pending.product)
+            self.cart_adder.add_product(
+                pending.product.product_id, pending.quantity
+            )
+        except PicnicProductChanged:
+            self.state_store.complete_confirmation(user_key, session_key, False)
+            return ConversationResponse(
+                "Le nom, le format ou le prix a changé depuis le récapitulatif. "
+                "Je n'ai rien ajouté. Recommencez pour vérifier le produit."
+            )
+        except PicnicProductUnavailable:
+            self.state_store.complete_confirmation(user_key, session_key, False)
+            return ConversationResponse(
+                "Ce produit n'est plus disponible. Rien n'a été ajouté."
+            )
+        except PicnicOperationError:
+            self.state_store.complete_confirmation(user_key, session_key, False)
+            return ConversationResponse(
+                "Je ne peux pas confirmer le résultat de l'ajout. Vérifiez votre "
+                "panier Picnic avant de réessayer."
+            )
+        except HomeAssistantServiceError:
+            self.state_store.complete_confirmation(user_key, session_key, False)
+            return ConversationResponse(
+                "Je ne peux pas confirmer le résultat auprès de Home Assistant. "
+                "Vérifiez votre panier Picnic avant de réessayer."
+            )
+        self.state_store.complete_confirmation(user_key, session_key, True)
+        return ConversationResponse("Le produit a été ajouté à votre panier Picnic.")
+
+    def refuse(self, user_id, session_id):
+        scope = self._scope(user_id, session_id)
+        if scope is None:
+            return ConversationResponse("D'accord. Aucun produit n'a été ajouté.")
+        removed = self.state_store.discard_pending(*scope)
+        if removed:
+            return ConversationResponse("D'accord. Aucun produit n'a été ajouté.")
+        return ConversationResponse(
+            "Aucun produit en attente de confirmation. Rien n'a été ajouté."
+        )
+
+    def cancel(self, user_id, session_id):
+        return self.refuse(user_id, session_id)
+
+    def _parse_quantity(self, value):
+        if not isinstance(value, str) or not value.isdecimal():
+            return None
+        try:
+            quantity = int(value)
+        except ValueError:
+            return None
+        if quantity < 1 or quantity > self.max_quantity:
+            return None
+        return quantity
+
+    def _scope(self, user_id, session_id):
+        if not isinstance(user_id, str) or not user_id:
+            return None
+        if not isinstance(session_id, str) or not session_id:
+            return None
+        user_key = hmac.new(
+            self.hmac_key, b"user:" + user_id.encode("utf-8"), hashlib.sha256
+        ).hexdigest()
+        session_key = hmac.new(
+            self.hmac_key, b"session:" + session_id.encode("utf-8"), hashlib.sha256
+        ).hexdigest()
+        return user_key, session_key
+
+    @staticmethod
+    def _normalize(value):
+        return " ".join(value.casefold().split())
+
+    @classmethod
+    def _describe(cls, product: ProductSnapshot):
+        details = f"J'ai trouvé {product.name}"
+        if product.brand:
+            details += f", de la marque {product.brand}"
+        if product.format:
+            details += f", format {product.format}"
+        if product.price_cents is None:
+            details += ", prix indisponible"
+        else:
+            details += f", à {cls._format_price(product.price_cents)} l'unité"
+        return details + "."
+
+    @classmethod
+    def _confirmation_prompt(cls, product: ProductSnapshot, quantity: int):
+        text = f"{cls._describe(product)} Pour {quantity}"
+        if quantity > 1:
+            text += " unités"
+        else:
+            text += " unité"
+        if product.price_cents is not None:
+            text += f", le total indicatif est de {cls._format_price(product.price_cents * quantity)}"
+        text += ". Voulez-vous ajouter ce produit exact au panier ? Dites oui ou non."
+        return text
+
+    @staticmethod
+    def _format_price(price_cents):
+        euros, cents = divmod(price_cents, 100)
+        return f"{euros},{cents:02d} euros"

@@ -1,0 +1,34 @@
+services:
+  picnic-skill:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      PICNIC_SESSION_FILE: /data/picnic-session.json
+      STATE_DB_PATH: /data/state.sqlite3
+    volumes:
+      - picnic-data:/data
+    ports:
+      - "${PICNIC_BIND_ADDRESS:-127.0.0.1}:8000:8000"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    init: true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  picnic-data:

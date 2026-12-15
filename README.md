@@ -1,0 +1,65 @@
+# Skill Alexa Picnic
+
+Cette skill française recherche le premier résultat Picnic correspondant à la demande, en lit les détails disponibles, demande la quantité et récapitule le produit exact. Elle n'appelle l'ajout au panier qu'après un « oui » explicite. Un « non », une recherche vide, une erreur ou une confirmation périmée ne déclenche aucun ajout. La skill ne valide pas de panier et ne passe jamais de commande.
+
+Le service utilise l'API non officielle [`python-picnic-api2==2.0.4`](https://pypi.org/project/python-picnic-api2/2.0.4/) en lecture seule pour rechercher et vérifier les articles. L'ajout passe par le service Home Assistant [`picnic.add_product`](https://www.home-assistant.io/actions/picnic.add_product/), avec l'identifiant exact et la quantité ; le code ne modifie pas directement le panier par l'API Picnic. Les appels réseau ont des délais d'attente courts et ne sont pas automatiquement rejoués. Picnic peut modifier ses endpoints ou limiter l'accès ; le service échoue alors sans essayer un autre produit. Les prix et la disponibilité peuvent évoluer entre la recherche, la confirmation et la mise à jour du panier. Avant l'ajout, l'identifiant Picnic est relu et le nom, la marque, le format et le prix doivent toujours correspondre au récapitulatif.
+
+## Déploiement dans Dockge
+
+Le dépôt contient `compose.yaml` et un `Dockerfile`. Depuis un terminal de la VM, récupérez le dépôt dans un répertoire géré par Dockge, puis créez la configuration locale :
+
+```sh
+git clone --branch feature/french-alexa-picnic-skill https://github.com/Rayzbam/PicnicSkill.git
+cd PicnicSkill
+cp .env.example .env
+```
+
+Dans `.env`, gardez l'identifiant de skill déjà fourni, remplacez `ALEXA_SESSION_HMAC_KEY` par une clé aléatoire d'au moins 32 octets, puis renseignez `HOME_ASSISTANT_URL`, `HOME_ASSISTANT_TOKEN` et `PICNIC_CONFIG_ENTRY_ID`. Le premier est l'URL HTTPS de l'API Home Assistant ; le second est un jeton d'accès longue durée Home Assistant ; le dernier est l'identifiant de l'entrée Picnic que Home Assistant demande pour appeler le service. L'identifiant se trouve dans la fiche de l'intégration Picnic, sous **Paramètres > Appareils et services**. Configurez le même compte Picnic en France dans Home Assistant et lors de la connexion interactive ci-dessous. L'action HA reçoit `config_entry_id`, `product_id` et `amount` (la quantité) ; le code n'utilise pas la recherche par nom de Home Assistant, afin d'ajouter le résultat exact déjà confirmé. Ces secrets restent dans `.env`, jamais dans Git. Par exemple, générez une valeur avec :
+
+```sh
+python3 -c "import secrets; print(secrets.token_hex(32))"
+```
+
+Collez la valeur directement dans le fichier `.env` sur la VM, puis protégez-le avec `chmod 600 .env`. Ne transmettez pas la clé dans une conversation, ne la mettez pas dans Git et ne remplacez pas la clé après qu'une conversation a commencé. Dans Dockge, ajoutez le stack en sélectionnant ce répertoire et démarrez-le ; le stack construit l'image et crée le volume persistant `picnic-data`.
+
+Le jeton longue durée Home Assistant hérite des droits du compte qui l'a créé. Protégez-le comme un secret d'administration et révoquez-le si le fichier `.env` est compromis.
+
+Par défaut, le port 8000 est lié à `127.0.0.1` seulement. Cela évite de publier le service sur le réseau local. Le proxy NGINX/Home Assistant n'est pas modifié par ce dépôt. Avant de le raccorder, coordonnez l'adresse privée et le routage : si le proxy se trouve sur une autre machine, une liaison réseau explicite sera nécessaire. N'exposez pas le port publiquement ; publiez uniquement une URL HTTPS destinée à Alexa et routez son chemin `/alexa` vers le service.
+
+## Première connexion Picnic et code SMS
+
+La connexion initiale Picnic est interactive pour que le mot de passe et le code SMS ne soient ni inscrits dans la configuration, ni affichés par l'application. Depuis un terminal SSH sur la VM, dans le répertoire du stack (arrêtez d'abord le service, surtout lors d'une réauthentification) :
+
+```sh
+docker compose run --rm --no-deps --entrypoint python picnic-skill -m picnic_skill.setup_picnic
+```
+
+Saisissez l'adresse e-mail, le mot de passe et le code reçu par SMS aux invites. Le mot de passe est demandé sans affichage et n'est pas conservé. Le jeton de session Picnic et l'identifiant d'appareil sont écrits atomiquement dans le volume `picnic-data`, avec les permissions `0600`; les réponses Picnic peuvent mettre à jour le jeton et le service le sauvegarde. Ce fichier donne accès au compte Picnic : protégez le volume et ses sauvegardes comme un secret.
+
+La persistance et le renouvellement du jeton n'ont pas été vérifiés en conditions réelles dans cette livraison. Si le jeton expire ou est révoqué, le service échoue sans ajouter de produit ; relancez la configuration interactive pour refaire la connexion et la vérification SMS. Aucun mot de passe n'est stocké pour une reconnexion automatique.
+
+## Configuration Alexa
+
+Dans la console Alexa Developer, fusionnez les définitions de `languageModel.intents` du fragment `models/fr-FR-intents.json` dans le modèle `fr-FR` existant. Il garde les énoncés donnés, ajoute le slot facultatif `quantity` de type `AMAZON.NUMBER` et les intentions de confirmation/refus. Ne remplacez pas le modèle complet : conservez le nom d'invocation et les autres éléments déjà configurés. La skill utilise l'identifiant déjà existant `amzn1.ask.skill.0ec0a61b-9d46-42a6-b793-86e08adab36b`.
+
+Configurez ensuite le point de terminaison de la skill vers `https://<nom-d-hote>/alexa` une fois que le proxy a été configuré et approuvé. Le SDK officiel Alexa vérifie la signature, la chaîne de certificats et l'horodatage ; le service vérifie également l'identifiant de skill et rejette les identifiants de requête réutilisés. La vérification est toujours active. L'environnement doit pouvoir joindre les URL de certificats Amazon, Home Assistant et Picnic en HTTPS.
+
+## Données, sécurité et limites
+
+- Les propositions en attente sont conservées au plus 10 minutes et liées à l'utilisateur et à la session Alexa. Une confirmation dans une autre session ne peut pas reprendre une ancienne proposition.
+- Une requête Alexa déjà traitée ne peut pas être rejouée pour ajouter une seconde fois le produit. Une opération Picnic interrompue au milieu d'un échange réseau peut avoir un résultat inconnu ; dans ce cas, la réponse demande de vérifier le panier avant toute nouvelle tentative.
+- Un HTTP 2xx du service Home Assistant confirme que l'appel a été accepté ; la skill ne relit pas le contenu du panier. En cas d'erreur réseau après l'envoi, l'ajout peut donc avoir eu lieu malgré l'absence de réponse.
+- La quantité est limitée à 1–20 par ajout. Aucun intent ne confirme un panier ou ne passe une commande.
+- Le port est lié à `127.0.0.1` par défaut. Toute publication sur une adresse réseau ou modification du proxy nécessite une décision explicite et une configuration adaptée à l'environnement.
+- L'intégration Picnic n'est ni officielle ni garantie. Elle dépend d'une API d'application mobile non officielle et peut cesser de fonctionner ou retourner des données incomplètes ; les prix et disponibilités changent.
+
+## Tests
+
+Les tests unitaires ciblés couvrent l'ajout Home Assistant après confirmation, le refus, l'absence de résultat, les erreurs, les changements de produit, l'isolation des sessions, les doublons/rejeux et la persistance du jeton. `python-picnic-api2==2.0.4` requiert Python 3.13 ou supérieur ; utilisez cette version pour les exécuter localement :
+
+```sh
+python -m pip install -r requirements-dev.txt
+python -m pytest
+```
+
+Les tests ne se connectent ni à Alexa ni à un compte Picnic. Le test de signature vérifie le rejet d'une requête non signée via le vérificateur Alexa ; la validation effective du point de terminaison HTTPS, de la première connexion et du renouvellement de session nécessite un essai coordonné sur les comptes et l'infrastructure concernés.

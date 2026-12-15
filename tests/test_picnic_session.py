@@ -1,0 +1,120 @@
+import os
+from types import SimpleNamespace
+
+import pytest
+from picnic_skill.picnic import (
+    PicnicGateway,
+    PicnicProductChanged,
+    PicnicSession,
+    PicnicSessionFile,
+    ProductSnapshot,
+)
+
+
+def test_session_file_round_trips_and_restricts_permissions(tmp_path):
+    session_file = PicnicSessionFile(tmp_path / "picnic-session.json")
+    expected = PicnicSession("rotating-auth-token", "device-id")
+
+    session_file.save(expected)
+
+    assert session_file.load() == expected
+    if os.name == "posix":
+        assert session_file.path.stat().st_mode & 0o777 == 0o600
+
+
+def test_gateway_persists_rotated_auth_token(tmp_path):
+    session_file = PicnicSessionFile(tmp_path / "picnic-session.json")
+    session_file.save(PicnicSession("old-token", "device-id"))
+
+    class FakeSession:
+        auth_token = "new-token"
+
+        def request(self, _method, _url, **_kwargs):
+            return None
+
+    class FakeClient:
+        session = FakeSession()
+        device_id = "device-id"
+
+        def search(self, term):
+            return type("SearchResult", (), {"items": []})()
+
+    gateway = PicnicGateway(session_file, client_factory=lambda **_kwargs: FakeClient())
+
+    assert gateway.lookup("lait") is None
+    assert session_file.load() == PicnicSession("new-token", "device-id")
+
+
+def test_gateway_reads_details_for_only_the_first_search_result(tmp_path):
+    session_file = PicnicSessionFile(tmp_path / "picnic-session.json")
+    session_file.save(PicnicSession("auth-token", "device-id"))
+
+    class FakeSession:
+        auth_token = "auth-token"
+
+        def request(self, _method, _url, **_kwargs):
+            return None
+
+    class FakeClient:
+        session = FakeSession()
+        device_id = "device-id"
+
+        def __init__(self):
+            self.article_ids = []
+
+        def search(self, term):
+            assert term == "lait"
+            return SimpleNamespace(
+                items=[
+                    SimpleNamespace(id="s-first"),
+                    SimpleNamespace(id="s-second"),
+                ]
+            )
+
+        def get_article(self, product_id):
+            self.article_ids.append(product_id)
+            return SimpleNamespace(
+                id=product_id,
+                name="Lait",
+                producer="Marque",
+                unit_quantity="1 L",
+                price=139,
+            )
+
+    client = FakeClient()
+    gateway = PicnicGateway(session_file, client_factory=lambda **_kwargs: client)
+
+    product = gateway.lookup("lait")
+
+    assert product == ProductSnapshot("s-first", "Lait", "Marque", "1 L", 139)
+    assert client.article_ids == ["s-first"]
+
+
+def test_gateway_rejects_article_if_confirmation_details_changed(tmp_path):
+    session_file = PicnicSessionFile(tmp_path / "picnic-session.json")
+    session_file.save(PicnicSession("auth-token", "device-id"))
+
+    class FakeSession:
+        auth_token = "auth-token"
+
+        def request(self, _method, _url, **_kwargs):
+            return None
+
+    class FakeClient:
+        session = FakeSession()
+        device_id = "device-id"
+
+        def get_article(self, product_id):
+            return SimpleNamespace(
+                id=product_id,
+                name="Lait",
+                producer="Marque",
+                unit_quantity="1 L",
+                price=149,
+            )
+
+    gateway = PicnicGateway(session_file, client_factory=lambda **_kwargs: FakeClient())
+    expected = ProductSnapshot("s-first", "Lait", "Marque", "1 L", 139)
+
+    with pytest.raises(PicnicProductChanged):
+        gateway.verify_current(expected)

@@ -1,0 +1,93 @@
+import json
+
+from ask_sdk_core.exceptions import AskSdkException
+from ask_sdk_core.skill_builder import SkillBuilder
+from ask_sdk_webservice_support.verifier import VerificationException
+from ask_sdk_webservice_support.webservice_handler import WebserviceSkillHandler
+from flask import Flask, Response, jsonify, request
+
+from picnic_skill.config import Settings
+from picnic_skill.conversation import PicnicConversation
+from picnic_skill.home_assistant import HomeAssistantPicnicAdder
+from picnic_skill.picnic import PicnicGateway, PicnicSessionFile
+from picnic_skill.security import ReplayVerifier, SkillIdVerifier
+from picnic_skill.skill import (
+    AddProductHandler,
+    CancelHandler,
+    FallbackHandler,
+    HelpHandler,
+    LaunchHandler,
+    NoHandler,
+    YesHandler,
+    UnhandledIntentHandler,
+)
+from picnic_skill.state import StateStore
+
+
+def create_app(settings=None, gateway=None, state_store=None):
+    settings = settings or Settings.from_env()
+    state_store = state_store or StateStore(settings.state_db_path)
+    gateway = gateway or PicnicGateway(
+        PicnicSessionFile(settings.picnic_session_path), country_code="FR"
+    )
+    cart_adder = HomeAssistantPicnicAdder(
+        settings.home_assistant_url,
+        settings.home_assistant_token,
+        settings.picnic_config_entry_id,
+    )
+    conversation = PicnicConversation(
+        gateway, cart_adder, state_store, settings.state_hmac_key
+    )
+    skill_builder = SkillBuilder()
+    for handler in (
+        AddProductHandler(conversation),
+        YesHandler(conversation),
+        NoHandler(conversation),
+        CancelHandler(conversation),
+        LaunchHandler(),
+        HelpHandler(conversation),
+        FallbackHandler(conversation),
+        UnhandledIntentHandler(conversation),
+    ):
+        skill_builder.add_request_handler(handler)
+    skill = skill_builder.create()
+    webservice_handler = WebserviceSkillHandler(
+        skill=skill,
+        verify_signature=True,
+        verify_timestamp=True,
+        verifiers=[
+            SkillIdVerifier(settings.skill_id),
+            ReplayVerifier(state_store),
+        ],
+    )
+    app = Flask(__name__)
+    app.config["MAX_CONTENT_LENGTH"] = 65536
+
+    @app.get("/health")
+    def health():
+        return jsonify({"status": "ok"})
+
+    @app.post("/alexa")
+    def alexa():
+        try:
+            body = request.get_data(cache=False).decode("utf-8")
+            decoded = json.loads(body)
+            if not isinstance(decoded, dict):
+                return jsonify({"error": "invalid_request"}), 400
+            response_body = webservice_handler.verify_request_and_dispatch(
+                http_request_headers=request.headers,
+                http_request_body=body,
+            )
+            return Response(response_body, mimetype="application/json")
+        except UnicodeDecodeError:
+            return jsonify({"error": "invalid_request"}), 400
+        except VerificationException:
+            return jsonify({"error": "request_verification_failed"}), 400
+        except AskSdkException:
+            return jsonify({"error": "skill_request_failed"}), 500
+
+    @app.errorhandler(413)
+    def request_too_large(_error):
+        return jsonify({"error": "request_too_large"}), 413
+
+    return app

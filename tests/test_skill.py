@@ -1,0 +1,66 @@
+from types import SimpleNamespace
+
+from ask_sdk_model import Intent, Slot
+
+from picnic_skill.conversation import ConversationResponse
+from picnic_skill.skill import _response
+
+
+class FakeResponseBuilder:
+    def __init__(self):
+        self.directive = None
+        self.response = object()
+
+    def speak(self, _text):
+        return self
+
+    def ask(self, _text):
+        return self
+
+    def add_directive(self, directive):
+        self.directive = directive
+        return self
+
+
+def test_elicitation_clears_an_invalid_quantity_slot():
+    intent = Intent(
+        name="AjouterProduit",
+        slots={
+            "product": Slot(name="product", value="lait"),
+            "quantity": Slot(name="quantity", value="21"),
+        },
+    )
+    builder = FakeResponseBuilder()
+    handler_input = SimpleNamespace(response_builder=builder)
+
+    response = _response(
+        handler_input,
+        ConversationResponse(
+            "Donnez une quantité valide.",
+            elicit_slot="quantity",
+            should_end_session=False,
+        ),
+        intent,
+    )
+
+    assert response is builder.response
+    assert builder.directive.updated_intent.slots["quantity"].value is None
+    assert builder.directive.updated_intent.slots["product"].value == "lait"
+    assert intent.slots["quantity"].value == "21"
+
+
+def test_elicitation_adds_a_missing_slot_to_updated_intent():
+    intent = Intent(name="AjouterProduit", slots={})
+    builder = FakeResponseBuilder()
+
+    _response(
+        SimpleNamespace(response_builder=builder),
+        ConversationResponse(
+            "Quel produit ?",
+            elicit_slot="product",
+            should_end_session=False,
+        ),
+        intent,
+    )
+
+    assert builder.directive.updated_intent.slots["product"].name == "product"
