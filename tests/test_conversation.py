@@ -130,6 +130,38 @@ def test_single_result_uses_quantity_already_given_in_initial_request(tmp_path):
     assert cart_adder.additions == [("s100", 3)]
 
 
+def test_explicit_quantity_phrase_is_stripped_before_picnic_search(tmp_path):
+    gateway = FakeGateway()
+    cart_adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
+
+    result = conversation.add_product(
+        "user", "session", "deux unités de pain", None
+    )
+
+    assert gateway.search_terms == ["pain"]
+    assert "Pour 2 unités" in result.text
+    assert "Voulez-vous ajouter ce produit exact" in result.text
+    conversation.confirm("user", "session")
+    assert cart_adder.additions == [("s100", 2)]
+
+
+def test_out_of_range_quantity_phrase_is_stripped_and_reprompted(tmp_path):
+    gateway = FakeGateway()
+    cart_adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
+
+    result = conversation.add_product(
+        "user", "session", "21 unités de pain", None
+    )
+
+    assert gateway.search_terms == ["pain"]
+    assert result.elicit_slot == "quantity"
+    assert "entre 1 et 20" in result.text
+    assert gateway.article_ids == []
+    assert cart_adder.additions == []
+
+
 def test_multiple_results_are_limited_to_three_and_selected_exactly(tmp_path):
     gateway = FakeGateway(
         result=[PRODUCT, SECOND_PRODUCT, THIRD_PRODUCT, FOURTH_PRODUCT]
@@ -168,9 +200,12 @@ def test_multiple_results_keep_initial_quantity_after_product_selection(tmp_path
     cart_adder = FakeCartAdder()
     conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
 
-    result = conversation.add_product("user", "session", "lait", "2")
+    result = conversation.add_product(
+        "user", "session", "deux unités de lait", None
+    )
     assert result.elicit_slot == "choice"
     assert "Vous avez demandé 2 unités" in result.text
+    assert gateway.search_terms == ["lait"]
 
     result = conversation.choose_product("user", "session", "3")
     assert "Voulez-vous ajouter ce produit exact" in result.text

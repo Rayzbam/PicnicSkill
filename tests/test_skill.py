@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 from ask_sdk_model import Intent, Slot
@@ -103,3 +105,23 @@ def test_choose_product_handler_passes_choice_and_quantity_slots():
     handler.handle(handler_input)
 
     assert conversation.arguments == ("user", "session", "2", "4")
+
+
+def test_search_query_utterances_do_not_include_other_slots():
+    model_path = Path(__file__).resolve().parents[1] / "models" / "fr-FR-intents.json"
+    model = json.loads(model_path.read_text(encoding="utf-8"))
+
+    for intent in model["languageModel"]["intents"]:
+        slots = intent.get("slots", [])
+        phrase_slots = {
+            slot["name"]
+            for slot in slots
+            if slot["type"] == "AMAZON.SearchQuery"
+        }
+        other_slots = {
+            slot["name"] for slot in slots if slot["name"] not in phrase_slots
+        }
+        if not phrase_slots:
+            continue
+        for sample in intent["samples"]:
+            assert all(f"{{{slot_name}}}" not in sample for slot_name in other_slots)
