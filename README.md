@@ -1,6 +1,6 @@
 # Skill Alexa Picnic
 
-Cette skill française recherche le premier résultat Picnic correspondant à la demande, en lit les détails disponibles, demande la quantité et récapitule le produit exact. Elle n'appelle l'ajout au panier qu'après un « oui » explicite. Un « non », une recherche vide, une erreur ou une confirmation périmée ne déclenche aucun ajout. La skill ne valide pas de panier et ne passe jamais de commande.
+Cette skill française propose jusqu'à trois résultats Picnic correspondant à la demande, avec les détails disponibles, puis demande à l'utilisateur de choisir le produit exact. Si un seul résultat est trouvé, elle passe directement à la quantité. Une quantité déjà fournie est conservée ; sinon, la skill la demande après le choix. Elle récapitule ensuite le produit et n'appelle l'ajout au panier qu'après un « oui » explicite. Un « non », un choix invalide, une recherche vide, une erreur ou une confirmation périmée ne déclenche aucun ajout. La skill ne valide pas de panier et ne passe jamais de commande.
 
 Le service utilise l'API non officielle [`python-picnic-api2==2.0.4`](https://pypi.org/project/python-picnic-api2/2.0.4/) en lecture seule pour rechercher et vérifier les articles. L'ajout passe par le service Home Assistant [`picnic.add_product`](https://www.home-assistant.io/actions/picnic.add_product/), avec l'identifiant exact et la quantité ; le code ne modifie pas directement le panier par l'API Picnic. Les appels réseau ont des délais d'attente courts et ne sont pas automatiquement rejoués. Picnic peut modifier ses endpoints ou limiter l'accès ; le service échoue alors sans essayer un autre produit. Les prix et la disponibilité peuvent évoluer entre la recherche, la confirmation et la mise à jour du panier. Avant l'ajout, l'identifiant Picnic est relu et le nom, la marque, le format et le prix doivent toujours correspondre au récapitulatif.
 
@@ -40,7 +40,7 @@ La persistance et le renouvellement du jeton n'ont pas été vérifiés en condi
 
 ## Configuration Alexa
 
-Dans la console Alexa Developer, fusionnez les définitions de `languageModel.intents` du fragment `models/fr-FR-intents.json` dans le modèle `fr-FR` existant. Il garde les énoncés donnés, ajoute le slot facultatif `quantity` de type `AMAZON.NUMBER` et les intentions de confirmation/refus. Ne remplacez pas le modèle complet : conservez le nom d'invocation et les autres éléments déjà configurés. La skill utilise l'identifiant déjà existant `amzn1.ask.skill.0ec0a61b-9d46-42a6-b793-86e08adab36b`.
+Dans la console Alexa Developer, fusionnez les définitions de `languageModel.intents` du fragment `models/fr-FR-intents.json` dans le modèle `fr-FR` existant. Il garde les énoncés donnés, ajoute les slots `quantity` et `choice` de type `AMAZON.NUMBER`, l'intention de choix et les intentions de confirmation/refus. Les énoncés « ajoute deux unités de lait aux courses » permettent de fournir la quantité dès la recherche. Ne remplacez pas le modèle complet : conservez le nom d'invocation et les autres éléments déjà configurés. La skill utilise l'identifiant déjà existant `amzn1.ask.skill.0ec0a61b-9d46-42a6-b793-86e08adab36b`.
 
 Configurez ensuite le point de terminaison de la skill vers `https://<nom-d-hote>/alexa` une fois que le proxy a été configuré et approuvé. Le SDK officiel Alexa vérifie la signature, la chaîne de certificats et l'horodatage ; le service vérifie également l'identifiant de skill et rejette les identifiants de requête réutilisés. La vérification est toujours active. L'environnement doit pouvoir joindre les URL de certificats Amazon, Home Assistant et Picnic en HTTPS.
 
@@ -50,6 +50,7 @@ Configurez ensuite le point de terminaison de la skill vers `https://<nom-d-hote
 - Une requête Alexa déjà traitée ne peut pas être rejouée pour ajouter une seconde fois le produit. Une opération Picnic interrompue au milieu d'un échange réseau peut avoir un résultat inconnu ; dans ce cas, la réponse demande de vérifier le panier avant toute nouvelle tentative.
 - Un HTTP 2xx du service Home Assistant confirme que l'appel a été accepté ; la skill ne relit pas le contenu du panier. En cas d'erreur réseau après l'envoi, l'ajout peut donc avoir eu lieu malgré l'absence de réponse.
 - La quantité est limitée à 1–20 par ajout. Aucun intent ne confirme un panier ou ne passe une commande.
+- La recherche vocale propose au maximum trois résultats Picnic. Lorsqu'il y en a plusieurs, choisissez par leur numéro ; s'il n'y en a qu'un, la skill demande directement la quantité seulement si elle n'a pas déjà été donnée.
 - Le port est lié à `127.0.0.1` par défaut. Toute publication sur une adresse réseau ou modification du proxy nécessite une décision explicite et une configuration adaptée à l'environnement.
 - L'intégration Picnic n'est ni officielle ni garantie. Elle dépend d'une API d'application mobile non officielle et peut cesser de fonctionner ou retourner des données incomplètes ; les prix et disponibilités changent.
 

@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from ask_sdk_model import Intent, Slot
 
 from picnic_skill.conversation import ConversationResponse
-from picnic_skill.skill import _response
+from picnic_skill.skill import ChooseProductHandler, _response
 
 
 class FakeResponseBuilder:
@@ -19,6 +19,9 @@ class FakeResponseBuilder:
 
     def add_directive(self, directive):
         self.directive = directive
+        return self
+
+    def set_should_end_session(self, _should_end_session):
         return self
 
 
@@ -64,3 +67,39 @@ def test_elicitation_adds_a_missing_slot_to_updated_intent():
     )
 
     assert builder.directive.updated_intent.slots["product"].name == "product"
+
+
+def test_choose_product_handler_passes_choice_and_quantity_slots():
+    class FakeConversation:
+        def __init__(self):
+            self.arguments = None
+
+        def choose_product(self, *arguments):
+            self.arguments = arguments
+            return ConversationResponse("Choix reçu.")
+
+    conversation = FakeConversation()
+    handler = ChooseProductHandler(conversation)
+    intent = Intent(
+        name="ChoisirProduitIntent",
+        slots={
+            "choice": Slot(name="choice", value="2"),
+            "quantity": Slot(name="quantity", value="4"),
+        },
+    )
+    request = SimpleNamespace(type="IntentRequest", intent=intent)
+    handler_input = SimpleNamespace(
+        request_envelope=SimpleNamespace(
+            request=request,
+            session=SimpleNamespace(
+                session_id="session",
+                user=SimpleNamespace(user_id="user"),
+            ),
+            context=None,
+        ),
+        response_builder=FakeResponseBuilder(),
+    )
+
+    handler.handle(handler_input)
+
+    assert conversation.arguments == ("user", "session", "2", "4")

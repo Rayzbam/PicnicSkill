@@ -41,11 +41,11 @@ def test_gateway_persists_rotated_auth_token(tmp_path):
 
     gateway = PicnicGateway(session_file, client_factory=lambda **_kwargs: FakeClient())
 
-    assert gateway.lookup("lait") is None
+    assert gateway.search("lait") == []
     assert session_file.load() == PicnicSession("new-token", "device-id")
 
 
-def test_gateway_reads_details_for_only_the_first_search_result(tmp_path):
+def test_gateway_reads_details_for_at_most_three_search_results(tmp_path):
     session_file = PicnicSessionFile(tmp_path / "picnic-session.json")
     session_file.save(PicnicSession("auth-token", "device-id"))
 
@@ -67,7 +67,10 @@ def test_gateway_reads_details_for_only_the_first_search_result(tmp_path):
             return SimpleNamespace(
                 items=[
                     SimpleNamespace(id="s-first"),
+                    SimpleNamespace(id="s-first"),
                     SimpleNamespace(id="s-second"),
+                    SimpleNamespace(id="s-third"),
+                    SimpleNamespace(id="s-fourth"),
                 ]
             )
 
@@ -84,10 +87,14 @@ def test_gateway_reads_details_for_only_the_first_search_result(tmp_path):
     client = FakeClient()
     gateway = PicnicGateway(session_file, client_factory=lambda **_kwargs: client)
 
-    product = gateway.lookup("lait")
+    products = gateway.search("lait")
 
-    assert product == ProductSnapshot("s-first", "Lait", "Marque", "1 L", 139)
-    assert client.article_ids == ["s-first"]
+    assert products == [
+        ProductSnapshot("s-first", "Lait", "Marque", "1 L", 139),
+        ProductSnapshot("s-second", "Lait", "Marque", "1 L", 139),
+        ProductSnapshot("s-third", "Lait", "Marque", "1 L", 139),
+    ]
+    assert client.article_ids == ["s-first", "s-second", "s-third"]
 
 
 def test_gateway_rejects_article_if_confirmation_details_changed(tmp_path):

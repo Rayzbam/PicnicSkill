@@ -16,7 +16,30 @@
         "samples": [
           "Ajoute {product} aux courses",
           "Ajoute {product} à la liste de course",
-          "Ajoute {product} à la liste de course Picnic"
+          "Ajoute {product} à la liste de course Picnic",
+          "Ajoute {quantity} unité de {product} aux courses",
+          "Ajoute {quantity} unités de {product} aux courses",
+          "Ajoute {quantity} {product} aux courses"
+        ]
+      },
+      {
+        "name": "ChoisirProduitIntent",
+        "slots": [
+          {
+            "name": "choice",
+            "type": "AMAZON.NUMBER"
+          },
+          {
+            "name": "quantity",
+            "type": "AMAZON.NUMBER"
+          }
+        ],
+        "samples": [
+          "le {choice}",
+          "je choisis le {choice}",
+          "je prends le {choice}",
+          "choix numéro {choice}",
+          "je choisis le {choice} avec {quantity} unités"
         ]
       },
       {

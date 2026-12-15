@@ -72,6 +72,31 @@ class AddProductHandler(AbstractRequestHandler):
         return _response(handler_input, result, request.intent)
 
 
+class ChooseProductHandler(AbstractRequestHandler):
+    def __init__(self, conversation):
+        self.conversation = conversation
+
+    def can_handle(self, handler_input):
+        request = handler_input.request_envelope.request
+        return (
+            request.type == "IntentRequest"
+            and request.intent.name == "ChoisirProduitIntent"
+        )
+
+    def handle(self, handler_input):
+        request = handler_input.request_envelope.request
+        slots = request.intent.slots or {}
+        choice_slot = slots.get("choice")
+        quantity_slot = slots.get("quantity")
+        choice_value = getattr(choice_slot, "value", None)
+        quantity_value = getattr(quantity_slot, "value", None)
+        user_id, session_id = _session_identity(handler_input)
+        result = self.conversation.choose_product(
+            user_id, session_id, choice_value, quantity_value
+        )
+        return _response(handler_input, result, request.intent)
+
+
 class YesHandler(AbstractRequestHandler):
     def __init__(self, conversation):
         self.conversation = conversation
@@ -133,7 +158,8 @@ class LaunchHandler(AbstractRequestHandler):
     def handle(self, handler_input):
         return (
             handler_input.response_builder.speak(
-                "Dites, par exemple, ajoute du lait aux courses."
+                "Dites, par exemple, ajoute du lait aux courses. "
+                "Vous pourrez choisir parmi les résultats."
             )
             .set_should_end_session(False)
             .response
@@ -156,8 +182,9 @@ class HelpHandler(AbstractRequestHandler):
         self.conversation.cancel(user_id, session_id)
         return (
             handler_input.response_builder.speak(
-                "Demandez un produit, indiquez la quantité, puis dites oui pour "
-                "confirmer son ajout au panier ou non pour annuler."
+                "Demandez un produit, choisissez un résultat s'il y en a plusieurs, "
+                "indiquez la quantité si nécessaire, puis dites oui pour confirmer "
+                "son ajout au panier ou non pour annuler."
             )
             .set_should_end_session(False)
             .response
