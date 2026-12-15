@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import re
 import time
 from dataclasses import dataclass
 
@@ -11,6 +12,36 @@ from picnic_skill.picnic import (
 )
 from picnic_skill.home_assistant import HomeAssistantServiceError
 from picnic_skill.state import PendingAction, StateStore
+
+_FRENCH_QUANTITIES = {
+    "un": "1",
+    "une": "1",
+    "deux": "2",
+    "trois": "3",
+    "quatre": "4",
+    "cinq": "5",
+    "six": "6",
+    "sept": "7",
+    "huit": "8",
+    "neuf": "9",
+    "dix": "10",
+    "onze": "11",
+    "douze": "12",
+    "treize": "13",
+    "quatorze": "14",
+    "quinze": "15",
+    "seize": "16",
+    "dix-sept": "17",
+    "dix-huit": "18",
+    "dix-neuf": "19",
+    "vingt": "20",
+}
+_QUANTITY_PREFIX = re.compile(
+    r"^(?P<quantity>\d+|un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|"
+    r"dix|onze|douze|treize|quatorze|quinze|seize|dix-sept|dix-huit|"
+    r"dix-neuf|vingt)\s+unit(?:é|e)s?\s+de\s+(?P<product>.+)$",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -47,6 +78,9 @@ class PicnicConversation:
             )
         user_key, session_key = scope
         term = search_term.strip() if isinstance(search_term, str) else ""
+        term, phrase_quantity = self._extract_explicit_quantity(term)
+        if quantity_value is None:
+            quantity_value = phrase_quantity
         pending = self.state_store.get_pending(user_key, session_key)
         if (
             pending is not None
@@ -255,6 +289,17 @@ class PicnicConversation:
         if quantity < 1 or quantity > self.max_quantity:
             return None
         return quantity
+
+    @staticmethod
+    def _extract_explicit_quantity(search_term):
+        match = _QUANTITY_PREFIX.fullmatch(search_term)
+        if match is None:
+            return search_term, None
+        quantity = match.group("quantity").casefold()
+        return (
+            match.group("product").strip(),
+            _FRENCH_QUANTITIES.get(quantity, quantity),
+        )
 
     @staticmethod
     def _parse_choice(value, candidate_count):

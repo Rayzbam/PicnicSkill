@@ -16,10 +16,7 @@
         "samples": [
           "Ajoute {product} aux courses",
           "Ajoute {product} à la liste de course",
-          "Ajoute {product} à la liste de course Picnic",
-          "Ajoute {quantity} unité de {product} aux courses",
-          "Ajoute {quantity} unités de {product} aux courses",
-          "Ajoute {quantity} {product} aux courses"
+          "Ajoute {product} à la liste de course Picnic"
         ]
       },
       {
