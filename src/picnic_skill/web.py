@@ -19,6 +19,7 @@ from picnic_skill.skill import (
     HelpHandler,
     LaunchHandler,
     NoHandler,
+    SessionEndedHandler,
     YesHandler,
     UnhandledIntentHandler,
 )
@@ -49,6 +50,7 @@ def create_app(settings=None, gateway=None, state_store=None):
         LaunchHandler(),
         HelpHandler(conversation),
         FallbackHandler(conversation),
+        SessionEndedHandler(conversation),
         UnhandledIntentHandler(conversation),
     ):
         skill_builder.add_request_handler(handler)
