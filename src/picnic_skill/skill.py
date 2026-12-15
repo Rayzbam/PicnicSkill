@@ -17,6 +17,21 @@ def _session_identity(handler_input):
     return user_id, session_id
 
 
+def _request_type(handler_input):
+    request = handler_input.request_envelope.request
+    return (
+        getattr(request, "object_type", None)
+        or getattr(request, "type", None)
+        or request.__class__.__name__
+    )
+
+
+def _intent_name(handler_input):
+    request = handler_input.request_envelope.request
+    intent = getattr(request, "intent", None)
+    return getattr(intent, "name", None)
+
+
 def _response(handler_input, result, intent=None):
     builder = handler_input.response_builder
     if result.elicit_slot:
@@ -52,10 +67,9 @@ class AddProductHandler(AbstractRequestHandler):
         self.conversation = conversation
 
     def can_handle(self, handler_input):
-        request = handler_input.request_envelope.request
         return (
-            request.type == "IntentRequest"
-            and request.intent.name == "AjouterProduit"
+            _request_type(handler_input) == "IntentRequest"
+            and _intent_name(handler_input) == "AjouterProduit"
         )
 
     def handle(self, handler_input):
@@ -77,10 +91,9 @@ class ChooseProductHandler(AbstractRequestHandler):
         self.conversation = conversation
 
     def can_handle(self, handler_input):
-        request = handler_input.request_envelope.request
         return (
-            request.type == "IntentRequest"
-            and request.intent.name == "ChoisirProduitIntent"
+            _request_type(handler_input) == "IntentRequest"
+            and _intent_name(handler_input) == "ChoisirProduitIntent"
         )
 
     def handle(self, handler_input):
@@ -102,10 +115,9 @@ class YesHandler(AbstractRequestHandler):
         self.conversation = conversation
 
     def can_handle(self, handler_input):
-        request = handler_input.request_envelope.request
         return (
-            request.type == "IntentRequest"
-            and request.intent.name == "AMAZON.YesIntent"
+            _request_type(handler_input) == "IntentRequest"
+            and _intent_name(handler_input) == "AMAZON.YesIntent"
         )
 
     def handle(self, handler_input):
@@ -120,10 +132,9 @@ class NoHandler(AbstractRequestHandler):
         self.conversation = conversation
 
     def can_handle(self, handler_input):
-        request = handler_input.request_envelope.request
         return (
-            request.type == "IntentRequest"
-            and request.intent.name == "AMAZON.NoIntent"
+            _request_type(handler_input) == "IntentRequest"
+            and _intent_name(handler_input) == "AMAZON.NoIntent"
         )
 
     def handle(self, handler_input):
@@ -138,10 +149,9 @@ class CancelHandler(AbstractRequestHandler):
         self.conversation = conversation
 
     def can_handle(self, handler_input):
-        request = handler_input.request_envelope.request
         return (
-            request.type == "IntentRequest"
-            and request.intent.name
+            _request_type(handler_input) == "IntentRequest"
+            and _intent_name(handler_input)
             in ("AMAZON.CancelIntent", "AMAZON.StopIntent")
         )
 
@@ -153,7 +163,7 @@ class CancelHandler(AbstractRequestHandler):
 
 class LaunchHandler(AbstractRequestHandler):
     def can_handle(self, handler_input):
-        return handler_input.request_envelope.request.type == "LaunchRequest"
+        return _request_type(handler_input) == "LaunchRequest"
 
     def handle(self, handler_input):
         return (
@@ -171,10 +181,9 @@ class HelpHandler(AbstractRequestHandler):
         self.conversation = conversation
 
     def can_handle(self, handler_input):
-        request = handler_input.request_envelope.request
         return (
-            request.type == "IntentRequest"
-            and request.intent.name == "AMAZON.HelpIntent"
+            _request_type(handler_input) == "IntentRequest"
+            and _intent_name(handler_input) == "AMAZON.HelpIntent"
         )
 
     def handle(self, handler_input):
@@ -196,10 +205,9 @@ class FallbackHandler(AbstractRequestHandler):
         self.conversation = conversation
 
     def can_handle(self, handler_input):
-        request = handler_input.request_envelope.request
         return (
-            request.type == "IntentRequest"
-            and request.intent.name == "AMAZON.FallbackIntent"
+            _request_type(handler_input) == "IntentRequest"
+            and _intent_name(handler_input) == "AMAZON.FallbackIntent"
         )
 
     def handle(self, handler_input):
@@ -219,7 +227,7 @@ class UnhandledIntentHandler(AbstractRequestHandler):
         self.conversation = conversation
 
     def can_handle(self, handler_input):
-        return handler_input.request_envelope.request.type == "IntentRequest"
+        return _request_type(handler_input) == "IntentRequest"
 
     def handle(self, handler_input):
         user_id, session_id = _session_identity(handler_input)
@@ -231,3 +239,16 @@ class UnhandledIntentHandler(AbstractRequestHandler):
             .set_should_end_session(False)
             .response
         )
+
+
+class SessionEndedHandler(AbstractRequestHandler):
+    def __init__(self, conversation):
+        self.conversation = conversation
+
+    def can_handle(self, handler_input):
+        return _request_type(handler_input) == "SessionEndedRequest"
+
+    def handle(self, handler_input):
+        user_id, session_id = _session_identity(handler_input)
+        self.conversation.cancel(user_id, session_id)
+        return handler_input.response_builder.response

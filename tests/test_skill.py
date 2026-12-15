@@ -2,10 +2,32 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from ask_sdk_model import Intent, Slot
+from ask_sdk_core.skill_builder import SkillBuilder
+from ask_sdk_model import (
+    Intent,
+    IntentRequest,
+    LaunchRequest,
+    RequestEnvelope,
+    Session,
+    SessionEndedRequest,
+    Slot,
+    User,
+)
 
 from picnic_skill.conversation import ConversationResponse
-from picnic_skill.skill import ChooseProductHandler, _response
+from picnic_skill.skill import (
+    AddProductHandler,
+    CancelHandler,
+    ChooseProductHandler,
+    FallbackHandler,
+    HelpHandler,
+    LaunchHandler,
+    NoHandler,
+    SessionEndedHandler,
+    UnhandledIntentHandler,
+    YesHandler,
+    _response,
+)
 
 
 class FakeResponseBuilder:
@@ -105,6 +127,70 @@ def test_choose_product_handler_passes_choice_and_quantity_slots():
     handler.handle(handler_input)
 
     assert conversation.arguments == ("user", "session", "2", "4")
+
+
+def _build_skill_for_request_tests(conversation):
+    skill_builder = SkillBuilder()
+    for handler in (
+        AddProductHandler(conversation),
+        ChooseProductHandler(conversation),
+        YesHandler(conversation),
+        NoHandler(conversation),
+        CancelHandler(conversation),
+        LaunchHandler(),
+        HelpHandler(conversation),
+        FallbackHandler(conversation),
+        SessionEndedHandler(conversation),
+        UnhandledIntentHandler(conversation),
+    ):
+        skill_builder.add_request_handler(handler)
+    return skill_builder.create()
+
+
+def test_launch_request_dispatches_with_ask_sdk_model_object():
+    request = LaunchRequest(locale="fr-FR")
+    envelope = RequestEnvelope(version="1.0", request=request)
+    skill = _build_skill_for_request_tests(object())
+
+    response = skill.invoke(request_envelope=envelope, context=None)
+
+    assert response.response.should_end_session is False
+    assert "ajoute du lait" in response.response.output_speech.ssml
+
+
+def test_add_product_handler_handles_intent_request_model_object():
+    intent_request = IntentRequest(
+        locale="fr-FR",
+        intent=Intent(name="AjouterProduit", slots={}),
+    )
+    handler_input = SimpleNamespace(
+        request_envelope=SimpleNamespace(request=intent_request)
+    )
+
+    assert AddProductHandler(object()).can_handle(handler_input)
+
+
+def test_session_ended_request_dispatches_and_clears_session():
+    class FakeConversation:
+        def __init__(self):
+            self.cancelled = None
+
+        def cancel(self, user_id, session_id):
+            self.cancelled = (user_id, session_id)
+
+    conversation = FakeConversation()
+    session = Session(
+        session_id="session",
+        user=User(user_id="user"),
+    )
+    request = SessionEndedRequest(locale="fr-FR", reason="USER_INITIATED")
+    envelope = RequestEnvelope(version="1.0", session=session, request=request)
+    skill = _build_skill_for_request_tests(conversation)
+
+    response = skill.invoke(request_envelope=envelope, context=None)
+
+    assert conversation.cancelled == ("user", "session")
+    assert response.response.output_speech is None
 
 
 def test_search_query_utterances_do_not_include_other_slots():
