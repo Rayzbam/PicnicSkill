@@ -61,12 +61,14 @@ def _build_product_request_patterns(number_parser):
         pack_count_query=re.compile(
             rf"\bpacks?\s+de\s+(?P<count>{quantity_token})"
             rf"(?!\s*(?:[x×]|{unit_pattern}\b))"
-            rf"(?:\s+{_PACK_CONTAINER_WORDS})?(?:\s+de\b)?",
+            rf"(?P<container_phrase>\s+(?:{_PACK_CONTAINER_WORDS})"
+            r"\b(?:\s+de\b)?|\s+de\b)?",
             re.IGNORECASE,
         ),
         pack_count_prefix_query=re.compile(
             rf"^(?P<count>{quantity_token})(?!\s*(?:[x×]|{unit_pattern}\b))"
-            rf"(?:\s+(?:(?:{_PACK_CONTAINER_WORDS})(?:\s+de)?|de)\s*)?"
+            rf"(?P<container_phrase>\s+(?:{_PACK_CONTAINER_WORDS})"
+            r"\b(?:\s+de\b)?|\s+de\b)?\s*"
             r"(?P<product>.+)$",
             re.IGNORECASE,
         ),
@@ -452,14 +454,20 @@ class PicnicConversation:
             else None
         )
         if count_match is not None:
-            term = patterns.pack_count_query.sub(" ", term, count=1)
+            container_phrase = count_match.group("container_phrase") or ""
+            term = (
+                term[: count_match.start()]
+                + container_phrase
+                + term[count_match.end() :]
+            )
         elif pack_requested:
             count_match = patterns.pack_count_prefix_query.fullmatch(term)
             if count_match is not None:
                 requested_pack_count = cls._parse_count(
                     count_match.group("count"), locale_parser
                 )
-                term = count_match.group("product")
+                container_phrase = count_match.group("container_phrase") or ""
+                term = f"{container_phrase} {count_match.group('product')}"
             elif term.strip().isdecimal():
                 requested_pack_count = cls._parse_count(
                     term.strip(), locale_parser
@@ -487,8 +495,15 @@ class PicnicConversation:
             or bool(_PACK_WORD.search(term))
         )
 
-        term = patterns.pack_measure_query.sub(" ", term)
-        term = patterns.measure_query.sub(" ", term)
+        if measure_match is not None:
+            search_measure = locale_parser.format_measure_for_search(
+                measure_match.group("amount"), measure_match.group("unit")
+            )
+            term = (
+                term[: measure_match.start()]
+                + search_measure
+                + term[measure_match.end() :]
+            )
         term = _PACK_WORD.sub(" ", term)
         term = re.sub(
             r"^\s*(?:(?:de|du|des)\s+|d['’]\s*)+",

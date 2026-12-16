@@ -10,6 +10,7 @@ _BASE_UNIT_DEFINITIONS = {
     "g": ("mass", Decimal("1000")),
     "kg": ("mass", Decimal("1000000")),
 }
+_BASE_CANONICAL_UNITS = {unit: unit for unit in _BASE_UNIT_DEFINITIONS}
 
 _FRENCH_ADD_PRODUCT_PREFIX = re.compile(
     r"^\s*(?:ajoute(?:r)?(?:\s+moi)?|je veux)\s+", re.IGNORECASE
@@ -24,6 +25,7 @@ class LocaleParser:
     quantity_words = {}
     measure_words = {}
     unit_definitions = _BASE_UNIT_DEFINITIONS
+    canonical_units = _BASE_CANONICAL_UNITS
 
     @property
     def quantity_token_pattern(self):
@@ -66,6 +68,11 @@ class LocaleParser:
 
     def normalize_measure_number(self, amount):
         return amount
+
+    def format_measure_for_search(self, amount, unit):
+        normalized_amount = self.normalize_measure_number(amount).replace(",", ".")
+        normalized_unit = self.canonical_units.get(unit.casefold(), unit.casefold())
+        return f"{normalized_amount}{normalized_unit}"
 
     def to_base_measure(self, amount, unit):
         if not isinstance(amount, str) or len(amount) > 24:
@@ -146,6 +153,21 @@ class FrenchLocaleParser(LocaleParser):
         "grammes": ("mass", Decimal("1000")),
         "kilogramme": ("mass", Decimal("1000000")),
         "kilogrammes": ("mass", Decimal("1000000")),
+    }
+    canonical_units = {
+        **_BASE_CANONICAL_UNITS,
+        "millilitre": "ml",
+        "millilitres": "ml",
+        "centilitre": "cl",
+        "centilitres": "cl",
+        "litre": "l",
+        "litres": "l",
+        "milligramme": "mg",
+        "milligrammes": "mg",
+        "gramme": "g",
+        "grammes": "g",
+        "kilogramme": "kg",
+        "kilogrammes": "kg",
     }
 
     def normalize_measure_number(self, amount):

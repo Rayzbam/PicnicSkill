@@ -328,7 +328,7 @@ def test_pack_volume_filter_auto_selects_the_only_matching_pack(tmp_path):
         "user", "session", "un pack de lait 50cl", None
     )
 
-    assert gateway.search_terms == ["lait"]
+    assert gateway.search_terms == ["lait 50cl"]
     assert "format 6 x 50 cl" in result.text
     assert "Candia" not in result.text
     assert result.elicit_slot is None
@@ -354,7 +354,7 @@ def test_spoken_pack_count_and_capacity_match_the_requested_format(tmp_path):
 
     result = conversation.add_product("user", "session", "lait 6x50cl", None)
 
-    assert gateway.search_terms == ["lait"]
+    assert gateway.search_terms == ["lait 50cl"]
     assert "format 6 x 50 cl" in result.text
     assert "format 3 x 50 cl" not in result.text
     assert result.elicit_slot == "quantity"
@@ -371,7 +371,7 @@ def test_pack_count_filter_does_not_require_a_content_measure(tmp_path):
         "user", "session", "un pack de 6 bouteilles de lait", None
     )
 
-    assert gateway.search_terms == ["lait"]
+    assert gateway.search_terms == ["bouteilles de lait"]
     assert "format 6 x 50 cl" in result.text
     assert "format 6 x 1 L" in result.text
     assert "Candia" not in result.text
@@ -379,7 +379,7 @@ def test_pack_count_filter_does_not_require_a_content_measure(tmp_path):
     assert cart_adder.additions == []
 
 
-def test_spoken_pack_count_word_filters_results_and_searches_product_only(tmp_path):
+def test_spoken_pack_count_word_preserves_container_words_in_search(tmp_path):
     gateway = FakeGateway(
         result=[PACK_50CL_PRODUCT, SINGLE_1L_PRODUCT, PACK_1L_PRODUCT]
     )
@@ -390,7 +390,7 @@ def test_spoken_pack_count_word_filters_results_and_searches_product_only(tmp_pa
         "user", "session", "un pack de six bouteilles de lait", None
     )
 
-    assert gateway.search_terms == ["lait"]
+    assert gateway.search_terms == ["bouteilles de lait"]
     assert "format 6 x 50 cl" in result.text
     assert "format 6 x 1 L" in result.text
     assert "Candia" not in result.text
@@ -410,7 +410,7 @@ def test_spoken_pack_count_and_measure_filter_results(tmp_path):
         None,
     )
 
-    assert gateway.search_terms == ["lait"]
+    assert gateway.search_terms == ["bouteille de lait 50cl"]
     assert "format 6 x 50 cl" in result.text
     assert "format 6 x 1 L" not in result.text
     assert "Voulez-vous ajouter ce produit exact" in result.text
@@ -430,9 +430,28 @@ def test_full_add_product_utterance_cleans_skill_command_before_search(tmp_path)
         "fr-FR",
     )
 
-    assert gateway.search_terms == ["lait"]
+    assert gateway.search_terms == ["bouteilles de lait 50cl"]
     assert "format 6 x 50 cl" in result.text
     assert "Voulez-vous ajouter ce produit exact" in result.text
+    assert cart_adder.additions == []
+
+
+def test_pack_count_in_phrase_retains_container_and_measure_in_search(tmp_path):
+    gateway = FakeGateway(result=[PACK_50CL_PRODUCT])
+    cart_adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
+
+    result = conversation.add_product(
+        "user",
+        "session",
+        "pack de six bouteilles de lait cinquante cl",
+        None,
+        "fr-FR",
+    )
+
+    assert gateway.search_terms == ["bouteilles de lait 50cl"]
+    assert "format 6 x 50 cl" in result.text
+    assert result.elicit_slot == "quantity"
     assert cart_adder.additions == []
 
 
@@ -476,7 +495,9 @@ def test_spoken_pack_measure_numbers_match_picnic_formats(
         None,
     )
 
-    assert gateway.search_terms == ["lait"]
+    assert gateway.search_terms == [
+        f"bouteilles de lait {numeric_measure}cl"
+    ]
     assert f"format 6 x {numeric_measure} cl" in result.text
     assert "Voulez-vous ajouter ce produit exact" in result.text
     assert cart_adder.additions == []
@@ -519,11 +540,33 @@ def test_pack_mass_measure_is_case_insensitive_and_unit_normalized(tmp_path):
         "user", "session", "un pack de farine 500G", None
     )
 
-    assert gateway.search_terms == ["farine"]
+    assert gateway.search_terms == ["farine 500g"]
     assert "format 4 X 0,5 KG" in result.text
     assert "Autre" not in result.text
     assert "Pour 1 unité" in result.text
     assert "Voulez-vous ajouter ce produit exact" in result.text
+
+
+def test_standalone_spoken_mass_is_retained_in_picnic_search(tmp_path):
+    minced_meat = ProductSnapshot(
+        product_id="s902",
+        name="Viande hachée",
+        brand="Marque",
+        format="500 g",
+        price_cents=499,
+    )
+    gateway = FakeGateway(result=[minced_meat])
+    cart_adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
+
+    result = conversation.add_product(
+        "user", "session", "viande hachée cinq cents grammes", None, "fr-FR"
+    )
+
+    assert gateway.search_terms == ["viande hachée 500g"]
+    assert "format 500 g" in result.text
+    assert result.elicit_slot == "quantity"
+    assert cart_adder.additions == []
 
 
 def test_requested_pack_format_with_no_match_adds_nothing(tmp_path):

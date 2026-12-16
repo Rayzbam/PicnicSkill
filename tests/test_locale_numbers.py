@@ -20,6 +20,7 @@ def test_fr_fr_selects_french_number_parser():
         "volume",
         Decimal("170"),
     )
+    assert parser.format_measure_for_search("cinq cents", "grammes") == "500g"
 
 
 def test_other_locales_use_numeric_parser_without_french_word_conversions():
