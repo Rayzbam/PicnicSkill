@@ -57,14 +57,35 @@ _ITEM_QUANTITY_PREFIX = re.compile(
     re.IGNORECASE,
 )
 _PACK_WORD = re.compile(r"\bpacks?\b", re.IGNORECASE)
-_VOLUME_PATTERN = r"(?P<amount>\d+(?:[.,]\d+)?)\s*(?P<unit>ml|cl|l)\b"
-_VOLUME_QUERY = re.compile(_VOLUME_PATTERN, re.IGNORECASE)
-_PACK_VOLUME_QUERY = re.compile(
-    rf"(?P<count>\d+)\s*[x×]\s*{_VOLUME_PATTERN}", re.IGNORECASE
+_MEASURE_UNIT_PATTERN = (
+    r"millilitres?|centilitres?|kilogrammes?|milligrammes?|"
+    r"grammes?|ml|cl|kg|mg|l|g"
+)
+_MEASURE_PATTERN = (
+    rf"(?P<amount>\d+(?:[.,]\d+)?)\s*(?P<unit>{_MEASURE_UNIT_PATTERN})\b"
+)
+_MEASURE_QUERY = re.compile(_MEASURE_PATTERN, re.IGNORECASE)
+_PACK_MEASURE_QUERY = re.compile(
+    rf"(?P<count>\d+)\s*[x×]\s*{_MEASURE_PATTERN}", re.IGNORECASE
+)
+_PACK_CONTAINER_WORDS = (
+    r"unités?|bouteilles?|canettes?|pots?|boîtes?|sachets?"
+)
+_PACK_COUNT_QUERY = re.compile(
+    rf"\bpacks?\s+de\s+(?P<count>\d+)"
+    rf"(?!\s*(?:[x×]|{_MEASURE_UNIT_PATTERN}\b))"
+    rf"(?:\s+{_PACK_CONTAINER_WORDS})?(?:\s+de\b)?",
+    re.IGNORECASE,
+)
+_PACK_COUNT_PREFIX_QUERY = re.compile(
+    rf"^(?P<count>\d+)(?!\s*(?:[x×]|{_MEASURE_UNIT_PATTERN}\b))"
+    rf"(?:\s+(?:(?:{_PACK_CONTAINER_WORDS})(?:\s+de)?|de)\s*)?"
+    r"(?P<product>.+)$",
+    re.IGNORECASE,
 )
 _PRODUCT_FORMAT = re.compile(
     r"^\s*(?:(?P<count>\d+)\s*[x×]\s*)?"
-    r"(?P<amount>\d+(?:[.,]\d+)?)\s*(?P<unit>ml|cl|l)\b",
+    rf"(?P<amount>\d+(?:[.,]\d+)?)\s*(?P<unit>{_MEASURE_UNIT_PATTERN})\b",
     re.IGNORECASE,
 )
 
@@ -73,14 +94,14 @@ _PRODUCT_FORMAT = re.compile(
 class ProductFormatPreference:
     pack_requested: bool = False
     pack_count: int | None = None
-    capacity_ml: int | None = None
+    measure: tuple[str, Decimal] | None = None
 
     @property
     def is_active(self):
         return (
             self.pack_requested
             or self.pack_count is not None
-            or self.capacity_ml is not None
+            or self.measure is not None
         )
 
 
@@ -394,28 +415,49 @@ class PicnicConversation:
         else:
             term, quantity = cls._extract_explicit_quantity(search_term)
 
-        pack_size = _PACK_VOLUME_QUERY.search(term)
-        pack_count = (
-            cls._parse_count(pack_size.group("count")) if pack_size else None
+        count_match = _PACK_COUNT_QUERY.search(term)
+        requested_pack_count = (
+            cls._parse_count(count_match.group("count")) if count_match else None
         )
-        volume_match = pack_size or _VOLUME_QUERY.search(term)
-        capacity_ml = (
-            cls._to_milliliters(
-                volume_match.group("amount"), volume_match.group("unit")
+        if count_match is not None:
+            term = _PACK_COUNT_QUERY.sub(" ", term, count=1)
+        elif pack_requested:
+            count_match = _PACK_COUNT_PREFIX_QUERY.fullmatch(term)
+            if count_match is not None:
+                requested_pack_count = cls._parse_count(count_match.group("count"))
+                term = count_match.group("product")
+            elif term.strip().isdecimal():
+                requested_pack_count = cls._parse_count(term.strip())
+                term = ""
+
+        pack_size = _PACK_MEASURE_QUERY.search(term)
+        pack_count = requested_pack_count
+        if pack_size is not None:
+            pack_count = cls._parse_count(pack_size.group("count"))
+        measure_match = pack_size or _MEASURE_QUERY.search(term)
+        measure = (
+            cls._to_base_measure(
+                measure_match.group("amount"), measure_match.group("unit")
             )
-            if volume_match
+            if measure_match
             else None
         )
         pack_requested = (
             pack_requested
+            or count_match is not None
             or pack_size is not None
             or bool(_PACK_WORD.search(term))
         )
 
-        term = _PACK_VOLUME_QUERY.sub(" ", term)
-        term = _VOLUME_QUERY.sub(" ", term)
+        term = _PACK_MEASURE_QUERY.sub(" ", term)
+        term = _MEASURE_QUERY.sub(" ", term)
         term = _PACK_WORD.sub(" ", term)
-        term = re.sub(r"^\s*(?:de|du|des|d['’])\s*", "", term, flags=re.IGNORECASE)
+        term = re.sub(
+            r"^\s*(?:(?:de|du|des)\s+|d['’]\s*)+",
+            "",
+            term,
+            flags=re.IGNORECASE,
+        )
         term = " ".join(term.split()).strip(" ,.;")
 
         if quantity is None:
@@ -426,13 +468,16 @@ class PicnicConversation:
                 )
                 term = match.group("product").strip()
 
+        if term.casefold() in ("un", "une"):
+            term = ""
+
         return (
             term,
             quantity,
             ProductFormatPreference(
                 pack_requested=pack_requested,
                 pack_count=pack_count,
-                capacity_ml=capacity_ml,
+                measure=measure,
             ),
         )
 
@@ -446,34 +491,53 @@ class PicnicConversation:
         pack_count = (
             cls._parse_count(match.group("count")) if match.group("count") else None
         )
-        capacity_ml = cls._to_milliliters(
+        measure = cls._to_base_measure(
             match.group("amount"), match.group("unit")
         )
-        if capacity_ml is None:
+        if measure is None:
             return False
         if preference.pack_requested and pack_count is None:
             return False
         if preference.pack_count is not None and pack_count != preference.pack_count:
             return False
-        if preference.capacity_ml is not None:
-            return capacity_ml == preference.capacity_ml
+        if preference.measure is not None:
+            return measure == preference.measure
         return True
 
     @staticmethod
-    def _to_milliliters(amount, unit):
+    def _to_base_measure(amount, unit):
         if len(amount) > 24:
             return None
         try:
             value = Decimal(amount.replace(",", "."))
         except InvalidOperation:
             return None
-        multiplier = {"ml": 1, "cl": 10, "l": 1000}.get(unit.casefold())
-        if multiplier is None:
+        normalized_unit = unit.casefold()
+        units = {
+            "ml": ("volume", Decimal("1")),
+            "millilitre": ("volume", Decimal("1")),
+            "millilitres": ("volume", Decimal("1")),
+            "cl": ("volume", Decimal("10")),
+            "centilitre": ("volume", Decimal("10")),
+            "centilitres": ("volume", Decimal("10")),
+            "l": ("volume", Decimal("1000")),
+            "litre": ("volume", Decimal("1000")),
+            "litres": ("volume", Decimal("1000")),
+            "mg": ("mass", Decimal("1")),
+            "milligramme": ("mass", Decimal("1")),
+            "milligrammes": ("mass", Decimal("1")),
+            "g": ("mass", Decimal("1000")),
+            "gramme": ("mass", Decimal("1000")),
+            "grammes": ("mass", Decimal("1000")),
+            "kg": ("mass", Decimal("1000000")),
+            "kilogramme": ("mass", Decimal("1000000")),
+            "kilogrammes": ("mass", Decimal("1000000")),
+        }
+        unit_definition = units.get(normalized_unit)
+        if unit_definition is None:
             return None
-        milliliters = value * multiplier
-        if milliliters != milliliters.to_integral_value():
-            return None
-        return int(milliliters)
+        dimension, multiplier = unit_definition
+        return dimension, value * multiplier
 
     @staticmethod
     def _parse_count(value):

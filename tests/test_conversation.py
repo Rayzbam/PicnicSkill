@@ -358,6 +358,69 @@ def test_spoken_pack_count_and_capacity_match_the_requested_format(tmp_path):
     assert result.elicit_slot == "quantity"
 
 
+def test_pack_count_filter_does_not_require_a_content_measure(tmp_path):
+    gateway = FakeGateway(
+        result=[PACK_50CL_PRODUCT, SINGLE_1L_PRODUCT, PACK_1L_PRODUCT]
+    )
+    cart_adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
+
+    result = conversation.add_product(
+        "user", "session", "un pack de 6 bouteilles de lait", None
+    )
+
+    assert gateway.search_terms == ["lait"]
+    assert "format 6 x 50 cl" in result.text
+    assert "format 6 x 1 L" in result.text
+    assert "Candia" not in result.text
+    assert result.elicit_slot == "choice"
+    assert cart_adder.additions == []
+
+
+def test_pack_count_without_a_product_asks_for_product_before_search(tmp_path):
+    gateway = FakeGateway(result=[PACK_50CL_PRODUCT])
+    cart_adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
+
+    result = conversation.add_product("user", "session", "un pack de 6", None)
+
+    assert result.elicit_slot == "product"
+    assert gateway.search_terms == []
+    assert cart_adder.additions == []
+
+
+def test_pack_mass_measure_is_case_insensitive_and_unit_normalized(tmp_path):
+    half_kilogram_pack = ProductSnapshot(
+        product_id="s900",
+        name="Farine",
+        brand="Marque",
+        format="4 X 0,5 KG",
+        price_cents=399,
+    )
+    single_500_gram_product = ProductSnapshot(
+        product_id="s901",
+        name="Farine",
+        brand="Autre",
+        format="500 g",
+        price_cents=199,
+    )
+    gateway = FakeGateway(
+        result=[half_kilogram_pack, single_500_gram_product, PACK_50CL_PRODUCT]
+    )
+    cart_adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
+
+    result = conversation.add_product(
+        "user", "session", "un pack de farine 500G", None
+    )
+
+    assert gateway.search_terms == ["farine"]
+    assert "format 4 X 0,5 KG" in result.text
+    assert "Autre" not in result.text
+    assert "Pour 1 unité" in result.text
+    assert "Voulez-vous ajouter ce produit exact" in result.text
+
+
 def test_requested_pack_format_with_no_match_adds_nothing(tmp_path):
     gateway = FakeGateway(result=[SINGLE_1L_PRODUCT])
     cart_adder = FakeCartAdder()
