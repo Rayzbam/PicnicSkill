@@ -17,6 +17,7 @@ from ask_sdk_model import (
 from picnic_skill.conversation import ConversationResponse
 from picnic_skill.skill import (
     AddProductHandler,
+    CancelAdditionHandler,
     CancelHandler,
     ChooseProductHandler,
     FallbackHandler,
@@ -34,6 +35,7 @@ class FakeResponseBuilder:
     def __init__(self):
         self.directive = None
         self.response = object()
+        self.should_end_session = None
 
     def speak(self, _text):
         return self
@@ -45,7 +47,8 @@ class FakeResponseBuilder:
         self.directive = directive
         return self
 
-    def set_should_end_session(self, _should_end_session):
+    def set_should_end_session(self, should_end_session):
+        self.should_end_session = should_end_session
         return self
 
 
@@ -175,6 +178,7 @@ def _build_skill_for_request_tests(conversation):
         ChooseProductHandler(conversation),
         YesHandler(conversation),
         NoHandler(conversation),
+        CancelAdditionHandler(conversation),
         CancelHandler(conversation),
         LaunchHandler(),
         HelpHandler(conversation),
@@ -209,6 +213,75 @@ def test_add_product_handler_handles_intent_request_model_object():
     assert AddProductHandler(object()).can_handle(handler_input)
 
 
+def test_cancel_addition_intent_keeps_the_skill_session_open():
+    class FakeConversation:
+        def __init__(self):
+            self.arguments = None
+
+        def cancel_addition(self, *arguments):
+            self.arguments = arguments
+            return ConversationResponse(
+                "Ajout annulé. Que souhaitez-vous ajouter ?",
+                should_end_session=False,
+            )
+
+    conversation = FakeConversation()
+    request = IntentRequest(
+        locale="fr-FR",
+        intent=Intent(name="CancelAdditionIntent", slots={}),
+    )
+    session = Session(session_id="session", user=User(user_id="user"))
+    envelope = RequestEnvelope(version="1.0", session=session, request=request)
+    skill = _build_skill_for_request_tests(conversation)
+
+    response = skill.invoke(request_envelope=envelope, context=None)
+
+    assert conversation.arguments == ("user", "session")
+    assert response.response.should_end_session is False
+    assert "Ajout annulé" in response.response.output_speech.ssml
+
+
+def test_builtin_cancel_keeps_the_skill_open_but_stop_still_exits():
+    class FakeConversation:
+        def cancel_addition(self, *_arguments):
+            return ConversationResponse(
+                "Ajout annulé. Que souhaitez-vous ajouter ?",
+                should_end_session=False,
+            )
+
+        def cancel(self, *_arguments):
+            return ConversationResponse("Au revoir.")
+
+    conversation = FakeConversation()
+    session = Session(session_id="session", user=User(user_id="user"))
+    skill = _build_skill_for_request_tests(conversation)
+
+    cancel_request = IntentRequest(
+        locale="fr-FR",
+        intent=Intent(name="AMAZON.CancelIntent", slots={}),
+    )
+    cancel_response = skill.invoke(
+        request_envelope=RequestEnvelope(
+            version="1.0", session=session, request=cancel_request
+        ),
+        context=None,
+    )
+
+    stop_request = IntentRequest(
+        locale="fr-FR",
+        intent=Intent(name="AMAZON.StopIntent", slots={}),
+    )
+    stop_response = skill.invoke(
+        request_envelope=RequestEnvelope(
+            version="1.0", session=session, request=stop_request
+        ),
+        context=None,
+    )
+
+    assert cancel_response.response.should_end_session is False
+    assert stop_response.response.should_end_session is True
+
+
 def test_session_ended_request_dispatches_and_clears_session():
     class FakeConversation:
         def __init__(self):
@@ -234,7 +307,7 @@ def test_session_ended_request_dispatches_and_clears_session():
 
 def test_search_query_utterances_do_not_include_other_slots():
     model_path = Path(__file__).resolve().parents[1] / "models" / "fr-FR-intents.json"
-    model = json.loads(model_path.read_text(encoding="utf-8"))
+    model = json.loads(model_path.read_text(encoding="utf-8"))["interactionModel"]
 
     for intent in model["languageModel"]["intents"]:
         slots = intent.get("slots", [])

@@ -390,6 +390,36 @@ class StateStore:
             )
             return cursor.rowcount == 1
 
+    def cancel_pending(self, user_key, session_key):
+        now = int(self.now())
+        with self._lock, self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                """
+                SELECT status, expires_at FROM pending_actions
+                WHERE user_key = ? AND session_key = ?
+                """,
+                (user_key, session_key),
+            ).fetchone()
+            if row is None:
+                return "none"
+            if row["status"] == "processing":
+                return "processing"
+            if row["expires_at"] <= now:
+                connection.execute(
+                    "DELETE FROM pending_actions WHERE user_key = ? AND session_key = ?",
+                    (user_key, session_key),
+                )
+                return "none"
+            cursor = connection.execute(
+                """
+                DELETE FROM pending_actions
+                WHERE user_key = ? AND session_key = ? AND status != 'processing'
+                """,
+                (user_key, session_key),
+            )
+            return "cancelled" if cursor.rowcount == 1 else "none"
+
     @staticmethod
     def _pending_from_row(row):
         return PendingAction(

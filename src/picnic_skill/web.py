@@ -12,6 +12,7 @@ from picnic_skill.picnic import PicnicGateway, PicnicSessionFile
 from picnic_skill.security import ReplayVerifier, SkillIdVerifier
 from picnic_skill.skill import (
     AddProductHandler,
+    CancelAdditionHandler,
     CancelHandler,
     ChooseProductHandler,
     FallbackHandler,
@@ -65,6 +66,7 @@ def create_app(settings=None, gateway=None, state_store=None):
         ChooseProductHandler(conversation),
         YesHandler(conversation),
         NoHandler(conversation),
+        CancelAdditionHandler(conversation),
         CancelHandler(conversation),
         LaunchHandler(),
         HelpHandler(conversation),

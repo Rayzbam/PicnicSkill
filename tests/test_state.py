@@ -97,6 +97,19 @@ def test_selected_product_can_be_claimed_for_single_direct_add(tmp_path):
     assert store.claim_selected_product("user", "session", 2) is None
 
 
+def test_processing_addition_cannot_be_cancelled(tmp_path):
+    store = StateStore(tmp_path / "state.sqlite3")
+    product = ProductSnapshot("s123", "Lait", None, "1 L", 129)
+    store.save_quantity("user", "session", "lait", product, 1, 9999999999)
+    assert store.save_confirmation(
+        "user", "session", "lait", product, 1, 9999999999
+    )
+    assert store.claim_confirmation("user", "session") is not None
+
+    assert store.cancel_pending("user", "session") == "processing"
+    assert store.get_pending("user", "session").status == "processing"
+
+
 def test_expired_selected_product_cannot_be_claimed_for_direct_add(tmp_path):
     current_time = [100]
     store = StateStore(tmp_path / "state.sqlite3", now=lambda: current_time[0])

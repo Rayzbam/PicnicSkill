@@ -155,6 +155,22 @@ class NoHandler(AbstractRequestHandler):
         )
 
 
+class CancelAdditionHandler(AbstractRequestHandler):
+    def __init__(self, conversation):
+        self.conversation = conversation
+
+    def can_handle(self, handler_input):
+        return (
+            _request_type(handler_input) == "IntentRequest"
+            and _intent_name(handler_input) == "CancelAdditionIntent"
+        )
+
+    def handle(self, handler_input):
+        user_id, session_id = _session_identity(handler_input)
+        result = self.conversation.cancel_addition(user_id, session_id)
+        return _response(handler_input, result)
+
+
 class CancelHandler(AbstractRequestHandler):
     def __init__(self, conversation):
         self.conversation = conversation
@@ -168,7 +184,10 @@ class CancelHandler(AbstractRequestHandler):
 
     def handle(self, handler_input):
         user_id, session_id = _session_identity(handler_input)
-        result = self.conversation.cancel(user_id, session_id)
+        if _intent_name(handler_input) == "AMAZON.CancelIntent":
+            result = self.conversation.cancel_addition(user_id, session_id)
+        else:
+            result = self.conversation.cancel(user_id, session_id)
         return _response(handler_input, result)
 
 
@@ -205,7 +224,8 @@ class HelpHandler(AbstractRequestHandler):
                 "Demandez un produit. S'il y a plusieurs résultats, choisissez "
                 "un numéro et indiquez la quantité ; après ces deux choix, "
                 "j'ajoute l'article directement. Pour un résultat unique, "
-                "je vous demande confirmation avant l'ajout."
+                "je vous demande confirmation avant l'ajout. Dites « annule "
+                "l'ajout » pour l'annuler sans quitter la skill."
             )
             .set_should_end_session(False)
             .response
