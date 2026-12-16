@@ -72,13 +72,13 @@ _PACK_CONTAINER_WORDS = (
     r"unités?|bouteilles?|canettes?|pots?|boîtes?|sachets?"
 )
 _PACK_COUNT_QUERY = re.compile(
-    rf"\bpacks?\s+de\s+(?P<count>\d+)"
+    rf"\bpacks?\s+de\s+(?P<count>{_QUANTITY_TOKEN})"
     rf"(?!\s*(?:[x×]|{_MEASURE_UNIT_PATTERN}\b))"
     rf"(?:\s+{_PACK_CONTAINER_WORDS})?(?:\s+de\b)?",
     re.IGNORECASE,
 )
 _PACK_COUNT_PREFIX_QUERY = re.compile(
-    rf"^(?P<count>\d+)(?!\s*(?:[x×]|{_MEASURE_UNIT_PATTERN}\b))"
+    rf"^(?P<count>{_QUANTITY_TOKEN})(?!\s*(?:[x×]|{_MEASURE_UNIT_PATTERN}\b))"
     rf"(?:\s+(?:(?:{_PACK_CONTAINER_WORDS})(?:\s+de)?|de)\s*)?"
     r"(?P<product>.+)$",
     re.IGNORECASE,
@@ -568,7 +568,8 @@ class PicnicConversation:
     @staticmethod
     def _parse_count(value):
         try:
-            return int(value)
+            normalized = _FRENCH_QUANTITIES.get(value.casefold(), value)
+            return int(normalized)
         except (TypeError, ValueError):
             return None
 
