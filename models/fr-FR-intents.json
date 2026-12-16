@@ -1,6 +1,6 @@
 {
   "languageModel": {
-    "invocationName": "courses Picnic",
+    "invocationName": "courses picnic",
     "intents": [
       {
         "name": "AddProductIntent",
@@ -96,13 +96,19 @@
             "name": "product",
             "type": "AMAZON.SearchQuery",
             "elicitationRequired": true,
-            "confirmationRequired": false
+            "confirmationRequired": false,
+            "prompts": {
+              "elicitation": "Elicit.Slot.AddProductIntent.product"
+            }
           },
           {
             "name": "quantity",
             "type": "AMAZON.NUMBER",
             "elicitationRequired": true,
-            "confirmationRequired": false
+            "confirmationRequired": false,
+            "prompts": {
+              "elicitation": "Elicit.Slot.AddProductIntent.quantity"
+            }
           }
         ]
       },
@@ -115,16 +121,60 @@
             "name": "choice",
             "type": "AMAZON.NUMBER",
             "elicitationRequired": true,
-            "confirmationRequired": false
+            "confirmationRequired": false,
+            "prompts": {
+              "elicitation": "Elicit.Slot.ChooseProductIntent.choice"
+            }
           },
           {
             "name": "quantity",
             "type": "AMAZON.NUMBER",
             "elicitationRequired": true,
-            "confirmationRequired": false
+            "confirmationRequired": false,
+            "prompts": {
+              "elicitation": "Elicit.Slot.ChooseProductIntent.quantity"
+            }
           }
         ]
       }
     ]
-  }
+  },
+  "prompts": [
+    {
+      "id": "Elicit.Slot.AddProductIntent.product",
+      "variations": [
+        {
+          "type": "PlainText",
+          "value": "Quel produit souhaitez-vous ajouter aux courses ?"
+        }
+      ]
+    },
+    {
+      "id": "Elicit.Slot.AddProductIntent.quantity",
+      "variations": [
+        {
+          "type": "PlainText",
+          "value": "En quelle quantité souhaitez-vous l'ajouter ?"
+        }
+      ]
+    },
+    {
+      "id": "Elicit.Slot.ChooseProductIntent.choice",
+      "variations": [
+        {
+          "type": "PlainText",
+          "value": "Quel numéro de produit choisissez-vous ? Dites par exemple un, deux ou trois."
+        }
+      ]
+    },
+    {
+      "id": "Elicit.Slot.ChooseProductIntent.quantity",
+      "variations": [
+        {
+          "type": "PlainText",
+          "value": "En quelle quantité souhaitez-vous l'ajouter ?"
+        }
+      ]
+    }
+  ]
 }
