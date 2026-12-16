@@ -62,13 +62,13 @@ def _build_product_request_patterns(number_parser):
             rf"\bpacks?\s+de\s+(?P<count>{quantity_token})"
             rf"(?!\s*(?:[x×]|{unit_pattern}\b))"
             rf"(?P<container_phrase>\s+(?:{_PACK_CONTAINER_WORDS})"
-            r"\b(?:\s+de\b)?|\s+de\b)?",
+            r"\b)?(?:\s+de\b)?",
             re.IGNORECASE,
         ),
         pack_count_prefix_query=re.compile(
             rf"^(?P<count>{quantity_token})(?!\s*(?:[x×]|{unit_pattern}\b))"
             rf"(?P<container_phrase>\s+(?:{_PACK_CONTAINER_WORDS})"
-            r"\b(?:\s+de\b)?|\s+de\b)?\s*"
+            r"\b)?(?:\s+de\b)?\s*"
             r"(?P<product>.+)$",
             re.IGNORECASE,
         ),
