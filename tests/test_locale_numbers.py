@@ -1,5 +1,7 @@
 from decimal import Decimal
 
+import pytest
+
 from picnic_skill.locale_parsing import (
     FrenchLocaleParser,
     LocaleParser,
@@ -44,9 +46,31 @@ def test_french_parser_removes_skill_command_prefix_and_suffix():
     ) == "un pack de six bouteilles de lait cinquante cl"
 
 
+@pytest.mark.parametrize(
+    ("spoken_discount", "expected"),
+    [
+        ("négatif vingt cinq pourcents", "-25%"),
+        ("négatif vingt-cinq pour cent", "-25%"),
+        ("moins 25 pour cent", "-25%"),
+        ("positif vingt cinq pourcents", "+25%"),
+        ("plus vingt-cinq pourcentage", "+25%"),
+        ("positif 25%", "+25%"),
+    ],
+)
+def test_french_parser_normalizes_signed_percentages(spoken_discount, expected):
+    parser = get_locale_parser("fr-FR")
+
+    assert parser.normalize_product_query(
+        f"blanc de poulet {spoken_discount}"
+    ) == f"blanc de poulet {expected}"
+
+
 def test_other_locale_parser_does_not_remove_french_command_words():
     parser = get_locale_parser("en-US")
 
     assert parser.normalize_product_query("ajoute un pack de lait") == (
         "ajoute un pack de lait"
     )
+    assert parser.normalize_product_query(
+        "blanc de poulet négatif vingt cinq pourcents"
+    ) == "blanc de poulet négatif vingt cinq pourcents"

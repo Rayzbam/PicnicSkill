@@ -21,11 +21,20 @@ _FRENCH_ADD_PRODUCT_SUFFIX = re.compile(
 )
 
 
+def _spoken_phrase_pattern(phrases):
+    alternatives = (
+        r"(?:\s+|-)".join(re.escape(part) for part in phrase.split())
+        for phrase in sorted(phrases, key=len, reverse=True)
+    )
+    return "|".join(alternatives)
+
+
 class LocaleParser:
     quantity_words = {}
     measure_words = {}
     unit_definitions = _BASE_UNIT_DEFINITIONS
     canonical_units = _BASE_CANONICAL_UNITS
+    percentage_tokens = {}
 
     @property
     def quantity_token_pattern(self):
@@ -64,7 +73,34 @@ class LocaleParser:
         return self.quantity_words.get(value.casefold(), value)
 
     def normalize_product_query(self, value):
-        return value
+        sign_tokens = {
+            " ".join(token.casefold().replace("-", " ").split()): symbol
+            for symbol in ("+", "-")
+            for token in self.percentage_tokens.get(symbol, ())
+        }
+        percent_tokens = self.percentage_tokens.get("%", ())
+        if not sign_tokens or not percent_tokens:
+            return value
+
+        sign_pattern = _spoken_phrase_pattern(sign_tokens)
+        percent_pattern = _spoken_phrase_pattern(percent_tokens)
+        percentage = re.compile(
+            rf"(?<!\w)(?P<sign>{sign_pattern})\s+"
+            rf"(?P<amount>{self.measure_amount_pattern})\s*"
+            rf"(?P<unit>{percent_pattern}|%)"
+            r"(?!\w)",
+            re.IGNORECASE,
+        )
+
+        def replace_percentage(match):
+            sign = " ".join(
+                match.group("sign").casefold().replace("-", " ").split()
+            )
+            amount = self.normalize_measure_number(match.group("amount"))
+            amount = amount.replace(",", ".")
+            return f"{sign_tokens[sign]}{amount}%"
+
+        return percentage.sub(replace_percentage, value)
 
     def normalize_measure_number(self, amount):
         return amount
@@ -90,6 +126,19 @@ class LocaleParser:
 
 
 class FrenchLocaleParser(LocaleParser):
+    percentage_tokens = {
+        "+": ("positif", "positive", "positifs", "positives", "plus"),
+        "-": (
+            "négatif",
+            "négative",
+            "négatifs",
+            "négatives",
+            "negatif",
+            "negative",
+            "moins",
+        ),
+        "%": ("pourcent", "pourcents", "pour cent", "pourcentage", "pourcentages"),
+    }
     quantity_words = {
         "un": "1",
         "une": "1",
@@ -115,6 +164,7 @@ class FrenchLocaleParser(LocaleParser):
     }
     measure_words = {
         **quantity_words,
+        "vingt cinq": "25",
         "trente": "30",
         "quarante": "40",
         "cinquante": "50",
@@ -178,7 +228,8 @@ class FrenchLocaleParser(LocaleParser):
 
     def normalize_product_query(self, value):
         value = _FRENCH_ADD_PRODUCT_SUFFIX.sub("", value)
-        return _FRENCH_ADD_PRODUCT_PREFIX.sub("", value).strip()
+        value = _FRENCH_ADD_PRODUCT_PREFIX.sub("", value).strip()
+        return super().normalize_product_query(value)
 
 
 def get_locale_parser(locale):
