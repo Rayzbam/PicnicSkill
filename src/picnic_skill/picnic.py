@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import tempfile
 import threading
@@ -16,6 +17,9 @@ from python_picnic_api2.exceptions import PicnicAPIError, PicnicParseError
 
 MAX_SEARCH_RESULTS = 3
 MAX_FILTERED_SEARCH_RESULTS = 10
+SEARCH_DIAGNOSTIC_RESULT_LIMIT = 3
+_SEARCH_DIAGNOSTIC_ENV = "PICNIC_LOG_SEARCH_RESULTS"
+_LOGGER = logging.getLogger(__name__)
 
 
 class PicnicOperationError(Exception):
@@ -42,6 +46,17 @@ def configure_request_timeout(session, timeout=(1, 2)):
         return original_request(method, url, **kwargs)
 
     session.request = request_with_timeout
+
+
+def _log_search_diagnostic(source, result_index, data):
+    _LOGGER.warning(
+        "PICNIC_SEARCH_DIAGNOSTIC %s",
+        json.dumps(
+            {"source": source, "result_index": result_index, "data": data},
+            ensure_ascii=False,
+            default=str,
+        ),
+    )
 
 
 @dataclass(frozen=True)
@@ -132,9 +147,39 @@ class PicnicGateway:
             results = client.search(search_term).items
             if not results:
                 return []
+            diagnostics_enabled = os.environ.get(_SEARCH_DIAGNOSTIC_ENV) == "1"
             products = []
             seen_ids = set()
-            for result in results:
+            for result_index, result in enumerate(results, start=1):
+                diagnostic_index = (
+                    result_index
+                    if diagnostics_enabled
+                    and result_index <= SEARCH_DIAGNOSTIC_RESULT_LIMIT
+                    else None
+                )
+                if diagnostic_index is not None:
+                    _log_search_diagnostic(
+                        "search",
+                        diagnostic_index,
+                        {
+                            "id": getattr(result, "id", None),
+                            "name": getattr(result, "name", None),
+                            "display_price": getattr(
+                                result, "display_price", None
+                            ),
+                            "unit_quantity": getattr(
+                                result, "unit_quantity", None
+                            ),
+                            "unit_quantity_sub": getattr(
+                                result, "unit_quantity_sub", None
+                            ),
+                            "sole_article_id": getattr(
+                                result, "sole_article_id", None
+                            ),
+                            "decorators": getattr(result, "decorators", None),
+                            "raw": getattr(result, "raw", None),
+                        },
+                    )
                 if len(products) >= max_results:
                     break
                 product_id = getattr(result, "id", None)
@@ -144,7 +189,9 @@ class PicnicGateway:
                     continue
                 seen_ids.add(product_id)
                 try:
-                    product = self._read_article(client, product_id)
+                    product = self._read_article(
+                        client, product_id, diagnostic_index
+                    )
                 except PicnicProductUnavailable:
                     continue
                 products.append(product)
@@ -200,8 +247,25 @@ class PicnicGateway:
                 )
 
     @staticmethod
-    def _read_article(client, product_id):
+    def _read_article(client, product_id, diagnostic_index=None):
         article = client.get_article(product_id)
+        if diagnostic_index is not None:
+            _log_search_diagnostic(
+                "article",
+                diagnostic_index,
+                {
+                    "id": getattr(article, "id", None),
+                    "name": getattr(article, "name", None),
+                    "product_name": getattr(article, "product_name", None),
+                    "producer": getattr(article, "producer", None),
+                    "unit_quantity": getattr(article, "unit_quantity", None),
+                    "price": getattr(article, "price", None),
+                    "original_price": getattr(article, "original_price", None),
+                    "bundle_variant_ids": getattr(
+                        article, "bundle_variant_ids", None
+                    ),
+                },
+            )
         if article is None or getattr(article, "id", None) != product_id:
             raise PicnicProductUnavailable()
         name = getattr(article, "name", None)
