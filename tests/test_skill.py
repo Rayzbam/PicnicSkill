@@ -93,6 +93,45 @@ def test_elicitation_adds_a_missing_slot_to_updated_intent():
     assert builder.directive.updated_intent.slots["product"].name == "product"
 
 
+def test_add_product_elicits_choice_on_choice_intent():
+    class FakeConversation:
+        def add_product(self, *_arguments):
+            return ConversationResponse(
+                "Choisissez un résultat.",
+                elicit_slot="choice",
+                should_end_session=False,
+            )
+
+    builder = FakeResponseBuilder()
+    request = SimpleNamespace(
+        type="IntentRequest",
+        intent=Intent(
+            name="AjouterProduit",
+            slots={
+                "product": Slot(name="product", value="lait"),
+                "quantity": Slot(name="quantity", value="2"),
+            },
+        ),
+    )
+    handler_input = SimpleNamespace(
+        request_envelope=SimpleNamespace(
+            request=request,
+            session=SimpleNamespace(
+                session_id="session", user=SimpleNamespace(user_id="user")
+            ),
+        ),
+        response_builder=builder,
+    )
+
+    response = AddProductHandler(FakeConversation()).handle(handler_input)
+
+    assert response is builder.response
+    assert builder.directive.slot_to_elicit == "choice"
+    assert builder.directive.updated_intent.name == "ChoisirProduitIntent"
+    assert builder.directive.updated_intent.slots["choice"].value is None
+    assert builder.directive.updated_intent.slots["quantity"].value == "2"
+
+
 def test_choose_product_handler_passes_choice_and_quantity_slots():
     class FakeConversation:
         def __init__(self):
