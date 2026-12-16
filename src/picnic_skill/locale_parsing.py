@@ -1,5 +1,6 @@
 import re
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 
 
 _BASE_UNIT_DEFINITIONS = {
@@ -72,25 +73,34 @@ class LocaleParser:
             return value
         return self.quantity_words.get(value.casefold(), value)
 
-    def normalize_product_query(self, value):
+    @classmethod
+    @lru_cache(maxsize=None)
+    def _percentage_normalizer(cls):
+        parser = cls()
         sign_tokens = {
             " ".join(token.casefold().replace("-", " ").split()): symbol
             for symbol in ("+", "-")
-            for token in self.percentage_tokens.get(symbol, ())
+            for token in cls.percentage_tokens.get(symbol, ())
         }
-        percent_tokens = self.percentage_tokens.get("%", ())
+        percent_tokens = cls.percentage_tokens.get("%", ())
         if not sign_tokens or not percent_tokens:
-            return value
+            return None, {}
 
         sign_pattern = _spoken_phrase_pattern(sign_tokens)
         percent_pattern = _spoken_phrase_pattern(percent_tokens)
         percentage = re.compile(
             rf"(?<!\w)(?P<sign>{sign_pattern})\s+"
-            rf"(?P<amount>{self.measure_amount_pattern})\s*"
+            rf"(?P<amount>{parser.measure_amount_pattern})\s*"
             rf"(?P<unit>{percent_pattern}|%)"
             r"(?!\w)",
             re.IGNORECASE,
         )
+        return percentage, sign_tokens
+
+    def normalize_product_query(self, value):
+        percentage, sign_tokens = self._percentage_normalizer()
+        if percentage is None:
+            return value
 
         def replace_percentage(match):
             sign = " ".join(

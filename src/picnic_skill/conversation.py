@@ -4,6 +4,7 @@ import re
 import time
 from dataclasses import dataclass
 from decimal import Decimal
+from functools import lru_cache
 
 from picnic_skill.picnic import (
     MAX_FILTERED_SEARCH_RESULTS,
@@ -35,7 +36,9 @@ class ProductRequestPatterns:
     product_format: re.Pattern
 
 
-def _build_product_request_patterns(number_parser):
+@lru_cache(maxsize=None)
+def _build_product_request_patterns(number_parser_type):
+    number_parser = number_parser_type()
     quantity_token = number_parser.quantity_token_pattern
     unit_pattern = number_parser.unit_pattern
     measure_pattern = number_parser.measure_pattern
@@ -125,7 +128,7 @@ class PicnicConversation:
         self, user_id, session_id, search_term, quantity_value, locale=None
     ):
         locale_parser = get_locale_parser(locale)
-        patterns = _build_product_request_patterns(locale_parser)
+        patterns = _build_product_request_patterns(type(locale_parser))
         scope = self._scope(user_id, session_id)
         if scope is None:
             return ConversationResponse(
