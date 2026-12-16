@@ -14,6 +14,7 @@ def test_interaction_model_supports_manual_slot_elicitation():
         intent["name"]: intent
         for intent in model["dialog"]["intents"]
     }
+    prompts = {prompt["id"]: prompt for prompt in model["prompts"]}
 
     choice_slot = next(
         slot
@@ -32,6 +33,9 @@ def test_interaction_model_supports_manual_slot_elicitation():
             for slot in dialog_intents[intent_name]["slots"]
         }
         assert set(configured_slots) == expected_slots
-        assert all(
-            slot["elicitationRequired"] for slot in configured_slots.values()
-        )
+        for slot in configured_slots.values():
+            assert slot["elicitationRequired"]
+            prompt_id = slot["prompts"]["elicitation"]
+            assert prompt_id
+            assert prompt_id in prompts
+            assert prompts[prompt_id]["variations"]
