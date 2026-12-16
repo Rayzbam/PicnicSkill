@@ -1,7 +1,7 @@
 from copy import deepcopy
 
 from ask_sdk_core.dispatch_components import AbstractRequestHandler
-from ask_sdk_model import Slot
+from ask_sdk_model import Intent, Slot
 from ask_sdk_model.dialog import ElicitSlotDirective
 
 
@@ -83,7 +83,18 @@ class AddProductHandler(AbstractRequestHandler):
         result = self.conversation.add_product(
             user_id, session_id, product_value, quantity_value
         )
-        return _response(handler_input, result, request.intent)
+        response_intent = request.intent
+        if result.elicit_slot == "choice":
+            response_intent = Intent(
+                name="ChoisirProduitIntent",
+                slots={
+                    "choice": Slot(name="choice"),
+                    "quantity": deepcopy(quantity_slot)
+                    if quantity_slot is not None
+                    else Slot(name="quantity"),
+                },
+            )
+        return _response(handler_input, result, response_intent)
 
 
 class ChooseProductHandler(AbstractRequestHandler):
