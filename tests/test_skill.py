@@ -213,6 +213,38 @@ def test_add_product_handler_handles_intent_request_model_object():
     assert AddProductHandler(object()).can_handle(handler_input)
 
 
+def test_add_product_handler_passes_request_locale_to_conversation():
+    class FakeConversation:
+        def __init__(self):
+            self.arguments = None
+
+        def add_product(self, *arguments):
+            self.arguments = arguments
+            return ConversationResponse("Recherche lancée.")
+
+    conversation = FakeConversation()
+    request = IntentRequest(
+        locale="fr-FR",
+        intent=Intent(
+            name="AddProductIntent",
+            slots={"product": Slot(name="product", value="lait")},
+        ),
+    )
+    handler_input = SimpleNamespace(
+        request_envelope=SimpleNamespace(
+            request=request,
+            session=Session(
+                session_id="session", user=User(user_id="user")
+            ),
+        ),
+        response_builder=FakeResponseBuilder(),
+    )
+
+    AddProductHandler(conversation).handle(handler_input)
+
+    assert conversation.arguments == ("user", "session", "lait", None, "fr-FR")
+
+
 def test_cancel_addition_intent_keeps_the_skill_session_open():
     class FakeConversation:
         def __init__(self):
