@@ -3,7 +3,7 @@ import hmac
 import re
 import time
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 from picnic_skill.picnic import (
     MAX_FILTERED_SEARCH_RESULTS,
@@ -14,111 +14,68 @@ from picnic_skill.picnic import (
     ProductSnapshot,
 )
 from picnic_skill.home_assistant import HomeAssistantServiceError
+from picnic_skill.locale_numbers import get_locale_number_parser
 from picnic_skill.state import PendingAction, StateStore
 
-_FRENCH_QUANTITIES = {
-    "un": "1",
-    "une": "1",
-    "deux": "2",
-    "trois": "3",
-    "quatre": "4",
-    "cinq": "5",
-    "six": "6",
-    "sept": "7",
-    "huit": "8",
-    "neuf": "9",
-    "dix": "10",
-    "onze": "11",
-    "douze": "12",
-    "treize": "13",
-    "quatorze": "14",
-    "quinze": "15",
-    "seize": "16",
-    "dix-sept": "17",
-    "dix-huit": "18",
-    "dix-neuf": "19",
-    "vingt": "20",
-}
-_FRENCH_MEASURE_NUMBERS = {
-    **_FRENCH_QUANTITIES,
-    "trente": "30",
-    "quarante": "40",
-    "cinquante": "50",
-    "soixante": "60",
-    "cent": "100",
-    "cent cinquante": "150",
-    "deux cent": "200",
-    "deux cents": "200",
-    "deux cent cinquante": "250",
-    "trois cent": "300",
-    "trois cents": "300",
-    "trois cent cinquante": "350",
-    "quatre cent": "400",
-    "quatre cents": "400",
-    "quatre cent cinquante": "450",
-    "cinq cent": "500",
-    "cinq cents": "500",
-    "six cent": "600",
-    "six cents": "600",
-    "sept cent": "700",
-    "sept cents": "700",
-    "huit cent": "800",
-    "huit cents": "800",
-}
-_QUANTITY_TOKEN = (
-    r"\d+|un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze|"
-    r"treize|quatorze|quinze|seize|dix-sept|dix-huit|dix-neuf|vingt"
-)
-_QUANTITY_PREFIX = re.compile(
-    rf"^(?P<quantity>{_QUANTITY_TOKEN})\s+unit(?:é|e)s?\s+de\s+(?P<product>.+)$",
-    re.IGNORECASE,
-)
-_PACK_QUANTITY_PREFIX = re.compile(
-    rf"^(?P<quantity>{_QUANTITY_TOKEN})\s+packs?\s+(?:de\s+|d['’])"
-    r"(?P<product>.+)$",
-    re.IGNORECASE,
-)
-_ITEM_QUANTITY_PREFIX = re.compile(
-    rf"^(?P<quantity>{_QUANTITY_TOKEN})\s+(?P<product>.+)$",
-    re.IGNORECASE,
-)
 _PACK_WORD = re.compile(r"\bpacks?\b", re.IGNORECASE)
-_MEASURE_UNIT_PATTERN = (
-    r"millilitres?|centilitres?|kilogrammes?|milligrammes?|"
-    r"grammes?|ml|cl|kg|mg|l|g"
-)
-_MEASURE_NUMBER_WORD_PATTERN = "|".join(
-    r"(?:\s+|-)".join(re.escape(part) for part in number.split())
-    for number in sorted(_FRENCH_MEASURE_NUMBERS, key=len, reverse=True)
-)
-_MEASURE_PATTERN = (
-    rf"(?P<amount>\d+(?:[.,]\d+)?|{_MEASURE_NUMBER_WORD_PATTERN})"
-    rf"\s*(?P<unit>{_MEASURE_UNIT_PATTERN})\b"
-)
-_MEASURE_QUERY = re.compile(_MEASURE_PATTERN, re.IGNORECASE)
-_PACK_MEASURE_QUERY = re.compile(
-    rf"(?P<count>\d+)\s*[x×]\s*{_MEASURE_PATTERN}", re.IGNORECASE
-)
 _PACK_CONTAINER_WORDS = (
     r"unités?|bouteilles?|canettes?|pots?|boîtes?|sachets?"
 )
-_PACK_COUNT_QUERY = re.compile(
-    rf"\bpacks?\s+de\s+(?P<count>{_QUANTITY_TOKEN})"
-    rf"(?!\s*(?:[x×]|{_MEASURE_UNIT_PATTERN}\b))"
-    rf"(?:\s+{_PACK_CONTAINER_WORDS})?(?:\s+de\b)?",
-    re.IGNORECASE,
-)
-_PACK_COUNT_PREFIX_QUERY = re.compile(
-    rf"^(?P<count>{_QUANTITY_TOKEN})(?!\s*(?:[x×]|{_MEASURE_UNIT_PATTERN}\b))"
-    rf"(?:\s+(?:(?:{_PACK_CONTAINER_WORDS})(?:\s+de)?|de)\s*)?"
-    r"(?P<product>.+)$",
-    re.IGNORECASE,
-)
-_PRODUCT_FORMAT = re.compile(
-    r"^\s*(?:(?P<count>\d+)\s*[x×]\s*)?"
-    rf"(?P<amount>\d+(?:[.,]\d+)?)\s*(?P<unit>{_MEASURE_UNIT_PATTERN})\b",
-    re.IGNORECASE,
-)
+
+
+@dataclass(frozen=True)
+class ProductRequestPatterns:
+    quantity_prefix: re.Pattern
+    pack_quantity_prefix: re.Pattern
+    item_quantity_prefix: re.Pattern
+    measure_query: re.Pattern
+    pack_measure_query: re.Pattern
+    pack_count_query: re.Pattern
+    pack_count_prefix_query: re.Pattern
+    product_format: re.Pattern
+
+
+def _build_product_request_patterns(number_parser):
+    quantity_token = number_parser.quantity_token_pattern
+    unit_pattern = number_parser.unit_pattern
+    measure_pattern = number_parser.measure_pattern
+    return ProductRequestPatterns(
+        quantity_prefix=re.compile(
+            rf"^(?P<quantity>{quantity_token})\s+unit(?:é|e)s?\s+de\s+"
+            r"(?P<product>.+)$",
+            re.IGNORECASE,
+        ),
+        pack_quantity_prefix=re.compile(
+            rf"^(?P<quantity>{quantity_token})\s+packs?\s+(?:de\s+|d['’])"
+            r"(?P<product>.+)$",
+            re.IGNORECASE,
+        ),
+        item_quantity_prefix=re.compile(
+            rf"^(?P<quantity>{quantity_token})\s+(?P<product>.+)$",
+            re.IGNORECASE,
+        ),
+        measure_query=re.compile(measure_pattern, re.IGNORECASE),
+        pack_measure_query=re.compile(
+            rf"(?P<count>\d+)\s*[x×]\s*{measure_pattern}", re.IGNORECASE
+        ),
+        pack_count_query=re.compile(
+            rf"\bpacks?\s+de\s+(?P<count>{quantity_token})"
+            rf"(?!\s*(?:[x×]|{unit_pattern}\b))"
+            rf"(?:\s+{_PACK_CONTAINER_WORDS})?(?:\s+de\b)?",
+            re.IGNORECASE,
+        ),
+        pack_count_prefix_query=re.compile(
+            rf"^(?P<count>{quantity_token})(?!\s*(?:[x×]|{unit_pattern}\b))"
+            rf"(?:\s+(?:(?:{_PACK_CONTAINER_WORDS})(?:\s+de)?|de)\s*)?"
+            r"(?P<product>.+)$",
+            re.IGNORECASE,
+        ),
+        product_format=re.compile(
+            r"^\s*(?:(?P<count>\d+)\s*[x×]\s*)?"
+            rf"(?P<amount>\d+(?:[.,]\d+)?)\s*(?P<unit>{unit_pattern})\b",
+            re.IGNORECASE,
+        ),
+    )
 
 
 @dataclass(frozen=True)
@@ -162,7 +119,11 @@ class PicnicConversation:
         self.pending_lifetime_seconds = pending_lifetime_seconds
         self.max_quantity = max_quantity
 
-    def add_product(self, user_id, session_id, search_term, quantity_value):
+    def add_product(
+        self, user_id, session_id, search_term, quantity_value, locale=None
+    ):
+        number_parser = get_locale_number_parser(locale)
+        patterns = _build_product_request_patterns(number_parser)
         scope = self._scope(user_id, session_id)
         if scope is None:
             return ConversationResponse(
@@ -175,7 +136,9 @@ class PicnicConversation:
             return ConversationResponse(
                 "La recherche est trop longue. Rien n'a été ajouté."
             )
-        term, phrase_quantity, format_preference = self._extract_product_request(term)
+        term, phrase_quantity, format_preference = self._extract_product_request(
+            term, number_parser, patterns
+        )
         if quantity_value is None:
             quantity_value = phrase_quantity
         pending = self.state_store.get_pending(user_key, session_key)
@@ -224,7 +187,9 @@ class PicnicConversation:
             products = [
                 product
                 for product in products
-                if self._matches_product_format(product.format, format_preference)
+                if self._matches_product_format(
+                    product.format, format_preference, number_parser, patterns
+                )
             ][:MAX_SEARCH_RESULTS]
             if not products:
                 self.state_store.discard_pending(user_key, session_key)
@@ -454,51 +419,61 @@ class PicnicConversation:
         return quantity
 
     @staticmethod
-    def _extract_explicit_quantity(search_term):
-        match = _QUANTITY_PREFIX.fullmatch(search_term)
+    def _extract_explicit_quantity(search_term, patterns, number_parser):
+        match = patterns.quantity_prefix.fullmatch(search_term)
         if match is None:
             return search_term, None
         quantity = match.group("quantity").casefold()
         return (
             match.group("product").strip(),
-            _FRENCH_QUANTITIES.get(quantity, quantity),
+            number_parser.normalize_quantity(quantity),
         )
 
     @classmethod
-    def _extract_product_request(cls, search_term):
+    def _extract_product_request(cls, search_term, number_parser, patterns):
         quantity = None
-        match = _PACK_QUANTITY_PREFIX.fullmatch(search_term)
+        match = patterns.pack_quantity_prefix.fullmatch(search_term)
         pack_requested = match is not None
         if match is not None:
-            quantity = _FRENCH_QUANTITIES.get(
-                match.group("quantity").casefold(), match.group("quantity")
+            quantity = number_parser.normalize_quantity(
+                match.group("quantity").casefold()
             )
             term = match.group("product")
         else:
-            term, quantity = cls._extract_explicit_quantity(search_term)
+            term, quantity = cls._extract_explicit_quantity(
+                search_term, patterns, number_parser
+            )
 
-        count_match = _PACK_COUNT_QUERY.search(term)
+        count_match = patterns.pack_count_query.search(term)
         requested_pack_count = (
-            cls._parse_count(count_match.group("count")) if count_match else None
+            cls._parse_count(count_match.group("count"), number_parser)
+            if count_match
+            else None
         )
         if count_match is not None:
-            term = _PACK_COUNT_QUERY.sub(" ", term, count=1)
+            term = patterns.pack_count_query.sub(" ", term, count=1)
         elif pack_requested:
-            count_match = _PACK_COUNT_PREFIX_QUERY.fullmatch(term)
+            count_match = patterns.pack_count_prefix_query.fullmatch(term)
             if count_match is not None:
-                requested_pack_count = cls._parse_count(count_match.group("count"))
+                requested_pack_count = cls._parse_count(
+                    count_match.group("count"), number_parser
+                )
                 term = count_match.group("product")
             elif term.strip().isdecimal():
-                requested_pack_count = cls._parse_count(term.strip())
+                requested_pack_count = cls._parse_count(
+                    term.strip(), number_parser
+                )
                 term = ""
 
-        pack_size = _PACK_MEASURE_QUERY.search(term)
+        pack_size = patterns.pack_measure_query.search(term)
         pack_count = requested_pack_count
         if pack_size is not None:
-            pack_count = cls._parse_count(pack_size.group("count"))
-        measure_match = pack_size or _MEASURE_QUERY.search(term)
+            pack_count = cls._parse_count(
+                pack_size.group("count"), number_parser
+            )
+        measure_match = pack_size or patterns.measure_query.search(term)
         measure = (
-            cls._to_base_measure(
+            number_parser.to_base_measure(
                 measure_match.group("amount"), measure_match.group("unit")
             )
             if measure_match
@@ -511,8 +486,8 @@ class PicnicConversation:
             or bool(_PACK_WORD.search(term))
         )
 
-        term = _PACK_MEASURE_QUERY.sub(" ", term)
-        term = _MEASURE_QUERY.sub(" ", term)
+        term = patterns.pack_measure_query.sub(" ", term)
+        term = patterns.measure_query.sub(" ", term)
         term = _PACK_WORD.sub(" ", term)
         term = re.sub(
             r"^\s*(?:(?:de|du|des)\s+|d['’]\s*)+",
@@ -523,10 +498,10 @@ class PicnicConversation:
         term = " ".join(term.split()).strip(" ,.;")
 
         if quantity is None:
-            match = _ITEM_QUANTITY_PREFIX.fullmatch(term)
+            match = patterns.item_quantity_prefix.fullmatch(term)
             if match is not None:
-                quantity = _FRENCH_QUANTITIES.get(
-                    match.group("quantity").casefold(), match.group("quantity")
+                quantity = number_parser.normalize_quantity(
+                    match.group("quantity").casefold()
                 )
                 term = match.group("product").strip()
 
@@ -544,16 +519,20 @@ class PicnicConversation:
         )
 
     @classmethod
-    def _matches_product_format(cls, product_format, preference):
+    def _matches_product_format(
+        cls, product_format, preference, number_parser, patterns
+    ):
         if not isinstance(product_format, str):
             return False
-        match = _PRODUCT_FORMAT.match(product_format)
+        match = patterns.product_format.match(product_format)
         if match is None:
             return False
         pack_count = (
-            cls._parse_count(match.group("count")) if match.group("count") else None
+            cls._parse_count(match.group("count"), number_parser)
+            if match.group("count")
+            else None
         )
-        measure = cls._to_base_measure(
+        measure = number_parser.to_base_measure(
             match.group("amount"), match.group("unit")
         )
         if measure is None:
@@ -567,46 +546,9 @@ class PicnicConversation:
         return True
 
     @staticmethod
-    def _to_base_measure(amount, unit):
-        if len(amount) > 24:
-            return None
-        normalized_amount = " ".join(amount.casefold().replace("-", " ").split())
-        amount = _FRENCH_MEASURE_NUMBERS.get(normalized_amount, amount)
+    def _parse_count(value, number_parser):
         try:
-            value = Decimal(amount.replace(",", "."))
-        except InvalidOperation:
-            return None
-        normalized_unit = unit.casefold()
-        units = {
-            "ml": ("volume", Decimal("1")),
-            "millilitre": ("volume", Decimal("1")),
-            "millilitres": ("volume", Decimal("1")),
-            "cl": ("volume", Decimal("10")),
-            "centilitre": ("volume", Decimal("10")),
-            "centilitres": ("volume", Decimal("10")),
-            "l": ("volume", Decimal("1000")),
-            "litre": ("volume", Decimal("1000")),
-            "litres": ("volume", Decimal("1000")),
-            "mg": ("mass", Decimal("1")),
-            "milligramme": ("mass", Decimal("1")),
-            "milligrammes": ("mass", Decimal("1")),
-            "g": ("mass", Decimal("1000")),
-            "gramme": ("mass", Decimal("1000")),
-            "grammes": ("mass", Decimal("1000")),
-            "kg": ("mass", Decimal("1000000")),
-            "kilogramme": ("mass", Decimal("1000000")),
-            "kilogrammes": ("mass", Decimal("1000000")),
-        }
-        unit_definition = units.get(normalized_unit)
-        if unit_definition is None:
-            return None
-        dimension, multiplier = unit_definition
-        return dimension, value * multiplier
-
-    @staticmethod
-    def _parse_count(value):
-        try:
-            normalized = _FRENCH_QUANTITIES.get(value.casefold(), value)
+            normalized = number_parser.normalize_quantity(value)
             return int(normalized)
         except (TypeError, ValueError):
             return None

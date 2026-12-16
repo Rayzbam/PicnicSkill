@@ -81,7 +81,11 @@ class AddProductHandler(AbstractRequestHandler):
         quantity_value = getattr(quantity_slot, "value", None)
         user_id, session_id = _session_identity(handler_input)
         result = self.conversation.add_product(
-            user_id, session_id, product_value, quantity_value
+            user_id,
+            session_id,
+            product_value,
+            quantity_value,
+            getattr(request, "locale", None),
         )
         response_intent = request.intent
         if result.elicit_slot == "choice":
