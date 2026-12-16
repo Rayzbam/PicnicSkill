@@ -50,6 +50,14 @@ Ce diagnostic est désactivé par défaut. Il permet de comparer les trois premi
 
 Les données brutes peuvent contenir des informations personnelles, notamment sur les achats, ou des identifiants. Examinez et masquez les informations sensibles avant tout partage ; ne transmettez jamais de mot de passe, jeton, cookie ou fichier de session. L'absence d'indicateur dans ces trois vignettes ne prouve pas qu'il est absent d'autres réponses Picnic.
 
+### Diagnostic ciblé du nom d'un produit
+
+Ce diagnostic distinct est désactivé par défaut. Il effectue un appel de détail Picnic supplémentaire en lecture seule lorsque l'identifiant indiqué figure parmi les résultats exploités par la recherche. Il journalise uniquement l'identifiant, le nom, le nom du produit, le fabricant, la description et les caractéristiques extraits de cet article, pas la réponse brute. Une marque citée dans la description ne prouve pas nécessairement qu'il s'agit de sa marque.
+
+1. Après déploiement de cette version, retirez si besoin `PICNIC_LOG_SEARCH_RESULTS` pour éviter de journaliser les vignettes brutes. Dans Dockge, ajoutez temporairement `PICNIC_LOG_PRODUCT_DETAILS_ID: "s1037400"` sous `environment` du service `picnic-skill`, puis recréez le service.
+2. Demandez « ajoute un pack de six canettes de coca cola » et arrêtez la conversation sans choisir ni confirmer de produit. Dans les logs Dockge, cherchez `PICNIC_PRODUCT_DETAILS_DIAGNOSTIC`. Si l'article ne figure pas parmi les résultats exploités, aucune entrée n'est produite ; une erreur de diagnostic apparaît séparément.
+3. Retirez `PICNIC_LOG_PRODUCT_DETAILS_ID` et recréez le service. Les logs déjà écrits peuvent subsister : vérifiez leur contenu avant partage et gérez leur conservation sur la VM. Ne partagez jamais de jeton, cookie, mot de passe ou fichier de session.
+
 ## Configuration Alexa
 
 Le fichier `models/fr-FR-intents.json` contient le modèle d'interaction complet au format JSON de la console Alexa Developer pour `fr-FR`, avec le nom d'invocation `courses picnic`, les intents, les slots, le dialogue et les prompts d'élicitation. Chaque slot marqué `elicitationRequired` doit référencer un prompt non vide déclaré dans `prompts`, sinon Alexa refuse de construire le modèle. Dans la console Alexa Developer, remplace le modèle `fr-FR` par ce JSON si tu n'y as pas d'autres intents ou réglages à conserver ; sinon, fusionne les entrées nécessaires et garde une copie de sauvegarde.
