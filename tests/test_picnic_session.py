@@ -4,6 +4,7 @@ import os
 from types import SimpleNamespace
 
 import pytest
+import requests
 from python_picnic_api2.models.search import SearchResultItem
 
 from picnic_skill.conversation import PicnicConversation
@@ -229,6 +230,89 @@ def test_complete_search_result_needs_no_article_call(search_gateway):
         )
     ]
     assert client.article_ids == []
+
+
+@pytest.mark.parametrize("diagnostic_id", [None, "s-other", "s1"])
+def test_product_details_diagnostic_only_logs_the_selected_article(
+    search_gateway, monkeypatch, caplog, diagnostic_id
+):
+    gateway, client = search_gateway
+    client.results = [
+        SearchResultItem(
+            id="s1", name="Soda", display_price=449, unit_quantity="6 x 33 cl"
+        ),
+        SearchResultItem(
+            id="s2", name="Autre soda", display_price=399, unit_quantity="6 x 33 cl"
+        ),
+    ]
+    client.article = SimpleNamespace(
+        id="s1",
+        name="Soda",
+        product_name="Soda",
+        producer=None,
+        description="Description du produit",
+        highlights=["Caractéristique"],
+        raw={"token": "secret", "other_product": "secret"},
+    )
+    if diagnostic_id is None:
+        monkeypatch.delenv("PICNIC_LOG_PRODUCT_DETAILS_ID", raising=False)
+    else:
+        monkeypatch.setenv("PICNIC_LOG_PRODUCT_DETAILS_ID", diagnostic_id)
+
+    with caplog.at_level(logging.WARNING, logger="picnic_skill.picnic"):
+        products = gateway.search("soda")
+
+    assert [product.product_id for product in products] == ["s1", "s2"]
+    diagnostics = [
+        json.loads(record.getMessage().removeprefix("PICNIC_PRODUCT_DETAILS_DIAGNOSTIC "))
+        for record in caplog.records
+        if record.getMessage().startswith("PICNIC_PRODUCT_DETAILS_DIAGNOSTIC ")
+    ]
+    if diagnostic_id == "s1":
+        assert client.article_ids == ["s1"]
+        assert diagnostics == [
+            {
+                "id": "s1",
+                "name": "Soda",
+                "product_name": "Soda",
+                "producer": None,
+                "description": "Description du produit",
+                "highlights": ["Caractéristique"],
+            }
+        ]
+        assert "secret" not in caplog.text
+    else:
+        assert client.article_ids == []
+        assert diagnostics == []
+
+
+@pytest.mark.parametrize("failure", ["wrong-id", "network"])
+def test_product_details_diagnostic_failure_does_not_change_results(
+    search_gateway, monkeypatch, caplog, failure
+):
+    gateway, client = search_gateway
+    client.results = [
+        SearchResultItem(
+            id="s1", name="Soda", display_price=449, unit_quantity="6 x 33 cl"
+        )
+    ]
+    monkeypatch.setenv("PICNIC_LOG_PRODUCT_DETAILS_ID", "s1")
+    if failure == "network":
+        def fail(_product_id):
+            raise requests.Timeout("sensitive details")
+
+        client.get_article = fail
+    else:
+        client.article = SimpleNamespace(id="s-other", description="wrong product")
+
+    with caplog.at_level(logging.WARNING, logger="picnic_skill.picnic"):
+        products = gateway.search("soda")
+
+    assert products == [ProductSnapshot("s1", "Soda", None, "6 x 33 cl", 449)]
+    assert "Picnic product details diagnostic" in caplog.text
+    assert "PICNIC_PRODUCT_DETAILS_DIAGNOSTIC" not in caplog.text
+    assert "sensitive details" not in caplog.text
+    assert "wrong product" not in caplog.text
 
 
 def test_selected_search_result_is_revalidated_before_addition(search_gateway):

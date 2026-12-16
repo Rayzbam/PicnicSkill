@@ -19,6 +19,7 @@ MAX_SEARCH_RESULTS = 3
 MAX_FILTERED_SEARCH_RESULTS = 10
 SEARCH_DIAGNOSTIC_RESULT_LIMIT = 3
 _SEARCH_DIAGNOSTIC_ENV = "PICNIC_LOG_SEARCH_RESULTS"
+_PRODUCT_DIAGNOSTIC_ID_ENV = "PICNIC_LOG_PRODUCT_DETAILS_ID"
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -231,10 +232,45 @@ class PicnicGateway:
                             "Picnic search result has an ambiguous price or format"
                         )
                         continue
+                if product_id == os.environ.get(_PRODUCT_DIAGNOSTIC_ID_ENV):
+                    self._log_product_details(client, product_id)
                 products.append(product)
             return products
 
         return self._run(operation)
+
+    @staticmethod
+    def _log_product_details(client, product_id):
+        try:
+            article = client.get_article(product_id)
+        except (
+            Picnic2FAError,
+            Picnic2FARequired,
+            PicnicAPIError,
+            PicnicAuthError,
+            PicnicParseError,
+            requests.RequestException,
+            OSError,
+        ):
+            _LOGGER.warning("Picnic product details diagnostic failed")
+            return
+        if article is None or getattr(article, "id", None) != product_id:
+            _LOGGER.warning("Picnic product details diagnostic returned another article")
+            return
+        _LOGGER.warning(
+            "PICNIC_PRODUCT_DETAILS_DIAGNOSTIC %s",
+            json.dumps(
+                {
+                    "id": product_id,
+                    "name": getattr(article, "name", None),
+                    "product_name": getattr(article, "product_name", None),
+                    "producer": getattr(article, "producer", None),
+                    "description": getattr(article, "description", None),
+                    "highlights": getattr(article, "highlights", None),
+                },
+                ensure_ascii=False,
+            ),
+        )
 
     def lookup(self, search_term: str):
         products = self.search(search_term)
