@@ -396,6 +396,25 @@ def test_spoken_pack_count_word_filters_results_and_searches_product_only(tmp_pa
     assert cart_adder.additions == []
 
 
+def test_spoken_pack_count_and_measure_filter_results(tmp_path):
+    gateway = FakeGateway(result=[PACK_50CL_PRODUCT, PACK_1L_PRODUCT])
+    cart_adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
+
+    result = conversation.add_product(
+        "user",
+        "session",
+        "un pack de six bouteille de lait cinquante cl",
+        None,
+    )
+
+    assert gateway.search_terms == ["lait"]
+    assert "format 6 x 50 cl" in result.text
+    assert "format 6 x 1 L" not in result.text
+    assert "Voulez-vous ajouter ce produit exact" in result.text
+    assert cart_adder.additions == []
+
+
 def test_pack_count_without_a_product_asks_for_product_before_search(tmp_path):
     gateway = FakeGateway(result=[PACK_50CL_PRODUCT])
     cart_adder = FakeCartAdder()

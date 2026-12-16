@@ -39,6 +39,14 @@ _FRENCH_QUANTITIES = {
     "dix-neuf": "19",
     "vingt": "20",
 }
+_FRENCH_MEASURE_NUMBERS = {
+    **_FRENCH_QUANTITIES,
+    "trente": "30",
+    "quarante": "40",
+    "cinquante": "50",
+    "soixante": "60",
+    "cent": "100",
+}
 _QUANTITY_TOKEN = (
     r"\d+|un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze|"
     r"treize|quatorze|quinze|seize|dix-sept|dix-huit|dix-neuf|vingt"
@@ -61,8 +69,13 @@ _MEASURE_UNIT_PATTERN = (
     r"millilitres?|centilitres?|kilogrammes?|milligrammes?|"
     r"grammes?|ml|cl|kg|mg|l|g"
 )
+_MEASURE_NUMBER_WORD_PATTERN = "|".join(
+    re.escape(number)
+    for number in sorted(_FRENCH_MEASURE_NUMBERS, key=len, reverse=True)
+)
 _MEASURE_PATTERN = (
-    rf"(?P<amount>\d+(?:[.,]\d+)?)\s*(?P<unit>{_MEASURE_UNIT_PATTERN})\b"
+    rf"(?P<amount>\d+(?:[.,]\d+)?|{_MEASURE_NUMBER_WORD_PATTERN})"
+    rf"\s*(?P<unit>{_MEASURE_UNIT_PATTERN})\b"
 )
 _MEASURE_QUERY = re.compile(_MEASURE_PATTERN, re.IGNORECASE)
 _PACK_MEASURE_QUERY = re.compile(
@@ -539,6 +552,7 @@ class PicnicConversation:
     def _to_base_measure(amount, unit):
         if len(amount) > 24:
             return None
+        amount = _FRENCH_MEASURE_NUMBERS.get(amount.casefold(), amount)
         try:
             value = Decimal(amount.replace(",", "."))
         except InvalidOperation:
