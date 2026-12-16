@@ -1,3 +1,5 @@
+import pytest
+
 from picnic_skill.conversation import PicnicConversation
 from picnic_skill.home_assistant import HomeAssistantServiceError
 from picnic_skill.picnic import (
@@ -411,6 +413,52 @@ def test_spoken_pack_count_and_measure_filter_results(tmp_path):
     assert gateway.search_terms == ["lait"]
     assert "format 6 x 50 cl" in result.text
     assert "format 6 x 1 L" not in result.text
+    assert "Voulez-vous ajouter ce produit exact" in result.text
+    assert cart_adder.additions == []
+
+
+@pytest.mark.parametrize(
+    ("spoken_measure", "numeric_measure"),
+    [
+        ("cent", 100),
+        ("cent cinquante", 150),
+        ("deux cent", 200),
+        ("deux cents", 200),
+        ("deux cent cinquante", 250),
+        ("deux-cent-cinquante", 250),
+        ("trois cents", 300),
+        ("trois cent cinquante", 350),
+        ("quatre cents", 400),
+        ("quatre cent cinquante", 450),
+        ("cinq cents", 500),
+        ("six cents", 600),
+        ("sept cents", 700),
+        ("huit cents", 800),
+    ],
+)
+def test_spoken_pack_measure_numbers_match_picnic_formats(
+    tmp_path, spoken_measure, numeric_measure
+):
+    product = ProductSnapshot(
+        product_id=f"s{numeric_measure}",
+        name="Lait demi-écrémé",
+        brand="Marque",
+        format=f"6 x {numeric_measure} cl",
+        price_cents=399,
+    )
+    gateway = FakeGateway(result=[product])
+    cart_adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
+
+    result = conversation.add_product(
+        "user",
+        "session",
+        f"un pack de six bouteilles de lait {spoken_measure} cl",
+        None,
+    )
+
+    assert gateway.search_terms == ["lait"]
+    assert f"format 6 x {numeric_measure} cl" in result.text
     assert "Voulez-vous ajouter ce produit exact" in result.text
     assert cart_adder.additions == []
 

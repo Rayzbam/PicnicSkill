@@ -46,6 +46,24 @@ _FRENCH_MEASURE_NUMBERS = {
     "cinquante": "50",
     "soixante": "60",
     "cent": "100",
+    "cent cinquante": "150",
+    "deux cent": "200",
+    "deux cents": "200",
+    "deux cent cinquante": "250",
+    "trois cent": "300",
+    "trois cents": "300",
+    "trois cent cinquante": "350",
+    "quatre cent": "400",
+    "quatre cents": "400",
+    "quatre cent cinquante": "450",
+    "cinq cent": "500",
+    "cinq cents": "500",
+    "six cent": "600",
+    "six cents": "600",
+    "sept cent": "700",
+    "sept cents": "700",
+    "huit cent": "800",
+    "huit cents": "800",
 }
 _QUANTITY_TOKEN = (
     r"\d+|un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze|"
@@ -70,7 +88,7 @@ _MEASURE_UNIT_PATTERN = (
     r"grammes?|ml|cl|kg|mg|l|g"
 )
 _MEASURE_NUMBER_WORD_PATTERN = "|".join(
-    re.escape(number)
+    r"(?:\s+|-)".join(re.escape(part) for part in number.split())
     for number in sorted(_FRENCH_MEASURE_NUMBERS, key=len, reverse=True)
 )
 _MEASURE_PATTERN = (
@@ -552,7 +570,8 @@ class PicnicConversation:
     def _to_base_measure(amount, unit):
         if len(amount) > 24:
             return None
-        amount = _FRENCH_MEASURE_NUMBERS.get(amount.casefold(), amount)
+        normalized_amount = " ".join(amount.casefold().replace("-", " ").split())
+        amount = _FRENCH_MEASURE_NUMBERS.get(normalized_amount, amount)
         try:
             value = Decimal(amount.replace(",", "."))
         except InvalidOperation:
