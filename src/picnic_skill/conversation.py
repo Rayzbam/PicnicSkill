@@ -380,6 +380,32 @@ class PicnicConversation:
     def cancel(self, user_id, session_id):
         return self.refuse(user_id, session_id)
 
+    def cancel_addition(self, user_id, session_id):
+        scope = self._scope(user_id, session_id)
+        if scope is None:
+            return ConversationResponse(
+                "Je ne peux pas associer cette annulation à votre session. "
+                "Aucun ajout n'a été effectué.",
+                should_end_session=False,
+            )
+        cancellation = self.state_store.cancel_pending(*scope)
+        if cancellation == "cancelled":
+            return ConversationResponse(
+                "D'accord, l'ajout en attente est annulé. "
+                "Que souhaitez-vous ajouter ?",
+                should_end_session=False,
+            )
+        if cancellation == "processing":
+            return ConversationResponse(
+                "L'ajout a déjà commencé et ne peut pas être interrompu. "
+                "Vérifiez votre panier Picnic. Que souhaitez-vous faire ensuite ?",
+                should_end_session=False,
+            )
+        return ConversationResponse(
+            "Aucun ajout n'est en attente. Que souhaitez-vous ajouter ?",
+            should_end_session=False,
+        )
+
     def _parse_quantity(self, value):
         if not isinstance(value, str) or not value.isdecimal():
             return None

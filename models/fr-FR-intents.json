@@ -1,180 +1,207 @@
 {
-  "languageModel": {
-    "invocationName": "courses picnic",
-    "intents": [
+  "interactionModel": {
+    "languageModel": {
+      "invocationName": "courses picnic",
+      "intents": [
+        {
+          "name": "AddProductIntent",
+          "slots": [
+            {
+              "name": "product",
+              "type": "AMAZON.SearchQuery",
+              "samples": [
+                "{product}"
+              ]
+            },
+            {
+              "name": "quantity",
+              "type": "AMAZON.NUMBER",
+              "samples": [
+                "{quantity}"
+              ]
+            }
+          ],
+          "samples": [
+            "Ajoute {product}",
+            "Ajouter {product}",
+            "Ajoute moi {product}",
+            "Je veux {product}",
+            "Ajoute {product} aux courses",
+            "Ajoute {product} à la liste de course",
+            "Ajoute {product} à la liste de course Picnic"
+          ]
+        },
+        {
+          "name": "ChooseProductIntent",
+          "slots": [
+            {
+              "name": "choice",
+              "type": "AMAZON.NUMBER",
+              "samples": [
+                "{choice}"
+              ]
+            },
+            {
+              "name": "quantity",
+              "type": "AMAZON.NUMBER",
+              "samples": [
+                "{quantity}"
+              ]
+            }
+          ],
+          "samples": [
+            "le {choice}",
+            "je choisis le {choice}",
+            "je prends le {choice}",
+            "choix numéro {choice}",
+            "je choisis le {choice} avec {quantity} unités"
+          ]
+        },
+        {
+          "name": "CancelAdditionIntent",
+          "slots": [],
+          "samples": [
+            "annule l'ajout",
+            "annule cet ajout",
+            "annule l'ajout en cours",
+            "annule ma demande",
+            "reviens en arrière",
+            "annule",
+            "annuler"
+          ]
+        },
+        {
+          "name": "AMAZON.YesIntent",
+          "slots": [],
+          "samples": []
+        },
+        {
+          "name": "AMAZON.NoIntent",
+          "slots": [],
+          "samples": []
+        },
+        {
+          "name": "AMAZON.CancelIntent",
+          "slots": [],
+          "samples": []
+        },
+        {
+          "name": "AMAZON.StopIntent",
+          "slots": [],
+          "samples": []
+        },
+        {
+          "name": "AMAZON.HelpIntent",
+          "slots": [],
+          "samples": []
+        },
+        {
+          "name": "AMAZON.FallbackIntent",
+          "slots": [],
+          "samples": []
+        },
+        {
+          "name": "AMAZON.NavigateHomeIntent",
+          "slots": [],
+          "samples": []
+        }
+      ],
+      "types": []
+    },
+    "dialog": {
+      "intents": [
+        {
+          "name": "AddProductIntent",
+          "delegationStrategy": "SKILL_RESPONSE",
+          "confirmationRequired": false,
+          "prompts": {},
+          "slots": [
+            {
+              "name": "product",
+              "type": "AMAZON.SearchQuery",
+              "confirmationRequired": false,
+              "elicitationRequired": true,
+              "prompts": {
+                "elicitation": "Elicit.Slot.AddProductIntent.product"
+              }
+            },
+            {
+              "name": "quantity",
+              "type": "AMAZON.NUMBER",
+              "confirmationRequired": false,
+              "elicitationRequired": true,
+              "prompts": {
+                "elicitation": "Elicit.Slot.AddProductIntent.quantity"
+              }
+            }
+          ]
+        },
+        {
+          "name": "ChooseProductIntent",
+          "delegationStrategy": "SKILL_RESPONSE",
+          "confirmationRequired": false,
+          "prompts": {},
+          "slots": [
+            {
+              "name": "choice",
+              "type": "AMAZON.NUMBER",
+              "confirmationRequired": false,
+              "elicitationRequired": true,
+              "prompts": {
+                "elicitation": "Elicit.Slot.ChooseProductIntent.choice"
+              }
+            },
+            {
+              "name": "quantity",
+              "type": "AMAZON.NUMBER",
+              "confirmationRequired": false,
+              "elicitationRequired": true,
+              "prompts": {
+                "elicitation": "Elicit.Slot.ChooseProductIntent.quantity"
+              }
+            }
+          ]
+        }
+      ],
+      "delegationStrategy": "SKILL_RESPONSE"
+    },
+    "prompts": [
       {
-        "name": "AddProductIntent",
-        "slots": [
+        "id": "Elicit.Slot.AddProductIntent.product",
+        "variations": [
           {
-            "name": "product",
-            "type": "AMAZON.SearchQuery",
-            "samples": [
-              "{product}"
-            ]
-          },
-          {
-            "name": "quantity",
-            "type": "AMAZON.NUMBER",
-            "samples": [
-              "{quantity}"
-            ]
+            "type": "PlainText",
+            "value": "Quel produit souhaitez-vous ajouter aux courses ?"
           }
-        ],
-        "samples": [
-          "Ajoute {product} aux courses",
-          "Ajoute {product} à la liste de course",
-          "Ajoute {product} à la liste de course Picnic"
         ]
       },
       {
-        "name": "ChooseProductIntent",
-        "slots": [
+        "id": "Elicit.Slot.AddProductIntent.quantity",
+        "variations": [
           {
-            "name": "choice",
-            "type": "AMAZON.NUMBER",
-            "samples": [
-              "{choice}"
-            ]
-          },
-          {
-            "name": "quantity",
-            "type": "AMAZON.NUMBER",
-            "samples": [
-              "{quantity}"
-            ]
+            "type": "PlainText",
+            "value": "En quelle quantité souhaitez-vous l'ajouter ?"
           }
-        ],
-        "samples": [
-          "le {choice}",
-          "je choisis le {choice}",
-          "je prends le {choice}",
-          "choix numéro {choice}",
-          "je choisis le {choice} avec {quantity} unités"
         ]
       },
       {
-        "name": "AMAZON.YesIntent",
-        "slots": [],
-        "samples": []
+        "id": "Elicit.Slot.ChooseProductIntent.choice",
+        "variations": [
+          {
+            "type": "PlainText",
+            "value": "Quel produit choisissez-vous ? Dites par exemple un, deux ou trois."
+          }
+        ]
       },
       {
-        "name": "AMAZON.NoIntent",
-        "slots": [],
-        "samples": []
-      },
-      {
-        "name": "AMAZON.CancelIntent",
-        "slots": [],
-        "samples": []
-      },
-      {
-        "name": "AMAZON.StopIntent",
-        "slots": [],
-        "samples": []
-      },
-      {
-        "name": "AMAZON.HelpIntent",
-        "slots": [],
-        "samples": []
-      },
-      {
-        "name": "AMAZON.FallbackIntent",
-        "slots": [],
-        "samples": []
+        "id": "Elicit.Slot.ChooseProductIntent.quantity",
+        "variations": [
+          {
+            "type": "PlainText",
+            "value": "En quelle quantité souhaitez-vous l'ajouter ?"
+          }
+        ]
       }
     ]
-  },
-  "dialog": {
-    "delegationStrategy": "SKILL_RESPONSE",
-    "intents": [
-      {
-        "name": "AddProductIntent",
-        "delegationStrategy": "SKILL_RESPONSE",
-        "confirmationRequired": false,
-        "slots": [
-          {
-            "name": "product",
-            "type": "AMAZON.SearchQuery",
-            "elicitationRequired": true,
-            "confirmationRequired": false,
-            "prompts": {
-              "elicitation": "Elicit.Slot.AddProductIntent.product"
-            }
-          },
-          {
-            "name": "quantity",
-            "type": "AMAZON.NUMBER",
-            "elicitationRequired": true,
-            "confirmationRequired": false,
-            "prompts": {
-              "elicitation": "Elicit.Slot.AddProductIntent.quantity"
-            }
-          }
-        ]
-      },
-      {
-        "name": "ChooseProductIntent",
-        "delegationStrategy": "SKILL_RESPONSE",
-        "confirmationRequired": false,
-        "slots": [
-          {
-            "name": "choice",
-            "type": "AMAZON.NUMBER",
-            "elicitationRequired": true,
-            "confirmationRequired": false,
-            "prompts": {
-              "elicitation": "Elicit.Slot.ChooseProductIntent.choice"
-            }
-          },
-          {
-            "name": "quantity",
-            "type": "AMAZON.NUMBER",
-            "elicitationRequired": true,
-            "confirmationRequired": false,
-            "prompts": {
-              "elicitation": "Elicit.Slot.ChooseProductIntent.quantity"
-            }
-          }
-        ]
-      }
-    ]
-  },
-  "prompts": [
-    {
-      "id": "Elicit.Slot.AddProductIntent.product",
-      "variations": [
-        {
-          "type": "PlainText",
-          "value": "Quel produit souhaitez-vous ajouter aux courses ?"
-        }
-      ]
-    },
-    {
-      "id": "Elicit.Slot.AddProductIntent.quantity",
-      "variations": [
-        {
-          "type": "PlainText",
-          "value": "En quelle quantité souhaitez-vous l'ajouter ?"
-        }
-      ]
-    },
-    {
-      "id": "Elicit.Slot.ChooseProductIntent.choice",
-      "variations": [
-        {
-          "type": "PlainText",
-          "value": "Quel numéro de produit choisissez-vous ? Dites par exemple un, deux ou trois."
-        }
-      ]
-    },
-    {
-      "id": "Elicit.Slot.ChooseProductIntent.quantity",
-      "variations": [
-        {
-          "type": "PlainText",
-          "value": "En quelle quantité souhaitez-vous l'ajouter ?"
-        }
-      ]
-    }
-  ]
+  }
 }

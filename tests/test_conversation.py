@@ -475,6 +475,45 @@ def test_refusal_clears_pending_action_without_cart_mutation(tmp_path):
     assert cart_adder.additions == []
 
 
+def test_cancel_addition_clears_pending_action_and_keeps_skill_open(tmp_path):
+    gateway = FakeGateway()
+    cart_adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
+    conversation.add_product("user", "session", "lait", "1")
+
+    result = conversation.cancel_addition("user", "session")
+
+    assert "l'ajout en attente est annulé" in result.text
+    assert result.should_end_session is False
+    assert conversation.confirm("user", "session").text.startswith("Aucun produit")
+    assert cart_adder.additions == []
+
+
+def test_cancel_addition_without_pending_action_keeps_skill_open(tmp_path):
+    conversation = make_conversation(
+        tmp_path, FakeGateway(), cart_adder=FakeCartAdder()
+    )
+
+    result = conversation.cancel_addition("user", "session")
+
+    assert "Aucun ajout n'est en attente" in result.text
+    assert result.should_end_session is False
+
+
+def test_cancel_addition_does_not_claim_to_interrupt_an_in_progress_add(tmp_path):
+    conversation = make_conversation(
+        tmp_path, FakeGateway(), cart_adder=FakeCartAdder()
+    )
+    conversation.add_product("user", "session", "lait", "1")
+    scope = conversation._scope("user", "session")
+    assert conversation.state_store.claim_confirmation(*scope) is not None
+
+    result = conversation.cancel_addition("user", "session")
+
+    assert "déjà commencé et ne peut pas être interrompu" in result.text
+    assert result.should_end_session is False
+
+
 def test_confirmation_from_another_alexa_session_cannot_add(tmp_path):
     gateway = FakeGateway()
     cart_adder = FakeCartAdder()

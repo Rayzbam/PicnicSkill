@@ -4,7 +4,7 @@ from pathlib import Path
 
 def test_interaction_model_supports_manual_slot_elicitation():
     model_path = Path(__file__).parents[1] / "models" / "fr-FR-intents.json"
-    model = json.loads(model_path.read_text(encoding="utf-8"))
+    model = json.loads(model_path.read_text(encoding="utf-8"))["interactionModel"]
     assert model["languageModel"]["invocationName"] == "courses picnic"
     language_intents = {
         intent["name"]: intent
@@ -21,6 +21,21 @@ def test_interaction_model_supports_manual_slot_elicitation():
         for slot in language_intents["ChooseProductIntent"]["slots"]
         if slot["name"] == "choice"
     )
+    add_product_samples = language_intents["AddProductIntent"]["samples"]
+    assert "Ajoute {product}" in add_product_samples
+    assert "Ajouter {product}" in add_product_samples
+    assert "Je veux {product}" in add_product_samples
+    cancel_addition_samples = language_intents["CancelAdditionIntent"]["samples"]
+    assert {
+        "annule l'ajout",
+        "annule cet ajout",
+        "annule l'ajout en cours",
+        "annule ma demande",
+        "reviens en arrière",
+        "annule",
+        "annuler",
+    }.issubset(cancel_addition_samples)
+    assert "AMAZON.NavigateHomeIntent" in language_intents
     assert "{choice}" in choice_slot["samples"]
     assert model["dialog"]["delegationStrategy"] == "SKILL_RESPONSE"
 
