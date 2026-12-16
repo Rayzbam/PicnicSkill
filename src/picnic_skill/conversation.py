@@ -72,13 +72,13 @@ _PACK_CONTAINER_WORDS = (
     r"unités?|bouteilles?|canettes?|pots?|boîtes?|sachets?"
 )
 _PACK_COUNT_QUERY = re.compile(
-    rf"\bpacks?\s+de\s+(?P<count>\d+)"
+    rf"\bpacks?\s+de\s+(?P<count>{_QUANTITY_TOKEN})"
     rf"(?!\s*(?:[x×]|{_MEASURE_UNIT_PATTERN}\b))"
     rf"(?:\s+{_PACK_CONTAINER_WORDS})?(?:\s+de\b)?",
     re.IGNORECASE,
 )
 _PACK_COUNT_PREFIX_QUERY = re.compile(
-    rf"^(?P<count>\d+)(?!\s*(?:[x×]|{_MEASURE_UNIT_PATTERN}\b))"
+    rf"^(?P<count>{_QUANTITY_TOKEN})(?!\s*(?:[x×]|{_MEASURE_UNIT_PATTERN}\b))"
     rf"(?:\s+(?:(?:{_PACK_CONTAINER_WORDS})(?:\s+de)?|de)\s*)?"
     r"(?P<product>.+)$",
     re.IGNORECASE,
@@ -184,7 +184,10 @@ class PicnicConversation:
         if not products:
             self.state_store.discard_pending(user_key, session_key)
             return ConversationResponse(
-                "Je n'ai trouvé aucun produit correspondant chez Picnic. Rien n'a été ajouté."
+                "Je n'ai trouvé aucun produit correspondant chez Picnic. "
+                "Rien n'a été ajouté. Essayez avec un autre nom.",
+                elicit_slot="product",
+                should_end_session=False,
             )
         if format_preference.is_active:
             products = [
@@ -196,7 +199,9 @@ class PicnicConversation:
                 self.state_store.discard_pending(user_key, session_key)
                 return ConversationResponse(
                     "Je n'ai trouvé aucun produit correspondant au format demandé. "
-                    "Rien n'a été ajouté."
+                    "Rien n'a été ajouté. Essayez un autre nom ou un autre format.",
+                    elicit_slot="product",
+                    should_end_session=False,
                 )
         quantity = self._parse_quantity(quantity_value)
         expires_at = int(self.now()) + self.pending_lifetime_seconds
@@ -568,7 +573,8 @@ class PicnicConversation:
     @staticmethod
     def _parse_count(value):
         try:
-            return int(value)
+            normalized = _FRENCH_QUANTITIES.get(value.casefold(), value)
+            return int(normalized)
         except (TypeError, ValueError):
             return None
 

@@ -377,6 +377,25 @@ def test_pack_count_filter_does_not_require_a_content_measure(tmp_path):
     assert cart_adder.additions == []
 
 
+def test_spoken_pack_count_word_filters_results_and_searches_product_only(tmp_path):
+    gateway = FakeGateway(
+        result=[PACK_50CL_PRODUCT, SINGLE_1L_PRODUCT, PACK_1L_PRODUCT]
+    )
+    cart_adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
+
+    result = conversation.add_product(
+        "user", "session", "un pack de six bouteilles de lait", None
+    )
+
+    assert gateway.search_terms == ["lait"]
+    assert "format 6 x 50 cl" in result.text
+    assert "format 6 x 1 L" in result.text
+    assert "Candia" not in result.text
+    assert result.elicit_slot == "choice"
+    assert cart_adder.additions == []
+
+
 def test_pack_count_without_a_product_asks_for_product_before_search(tmp_path):
     gateway = FakeGateway(result=[PACK_50CL_PRODUCT])
     cart_adder = FakeCartAdder()
@@ -430,6 +449,8 @@ def test_requested_pack_format_with_no_match_adds_nothing(tmp_path):
 
     assert "aucun produit" in result.text
     assert "format demandé" in result.text
+    assert result.elicit_slot == "product"
+    assert result.should_end_session is False
     assert cart_adder.additions == []
 
 
@@ -451,6 +472,8 @@ def test_no_search_result_and_picnic_error_never_add(tmp_path):
     conversation = make_conversation(tmp_path, no_result, cart_adder=no_result_adder)
     result = conversation.add_product("user", "session", "introuvable", "1")
     assert "aucun produit" in result.text
+    assert result.elicit_slot == "product"
+    assert result.should_end_session is False
     assert conversation.confirm("user", "session").text.startswith("Aucun produit")
     assert no_result_adder.additions == []
 
