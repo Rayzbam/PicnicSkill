@@ -184,7 +184,10 @@ class PicnicConversation:
         if not products:
             self.state_store.discard_pending(user_key, session_key)
             return ConversationResponse(
-                "Je n'ai trouvé aucun produit correspondant chez Picnic. Rien n'a été ajouté."
+                "Je n'ai trouvé aucun produit correspondant chez Picnic. "
+                "Rien n'a été ajouté. Essayez avec un autre nom.",
+                elicit_slot="product",
+                should_end_session=False,
             )
         if format_preference.is_active:
             products = [
@@ -196,7 +199,9 @@ class PicnicConversation:
                 self.state_store.discard_pending(user_key, session_key)
                 return ConversationResponse(
                     "Je n'ai trouvé aucun produit correspondant au format demandé. "
-                    "Rien n'a été ajouté."
+                    "Rien n'a été ajouté. Essayez un autre nom ou un autre format.",
+                    elicit_slot="product",
+                    should_end_session=False,
                 )
         quantity = self._parse_quantity(quantity_value)
         expires_at = int(self.now()) + self.pending_lifetime_seconds

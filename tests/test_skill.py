@@ -241,6 +241,32 @@ def test_cancel_addition_intent_keeps_the_skill_session_open():
     assert "Ajout annulé" in response.response.output_speech.ssml
 
 
+def test_product_elicitation_after_no_results_keeps_the_skill_session_open():
+    class FakeConversation:
+        def add_product(self, *_arguments):
+            return ConversationResponse(
+                "Aucun résultat. Essayez un autre nom.",
+                elicit_slot="product",
+                should_end_session=False,
+            )
+
+    request = IntentRequest(
+        locale="fr-FR",
+        intent=Intent(
+            name="AddProductIntent",
+            slots={"product": Slot(name="product", value="introuvable")},
+        ),
+    )
+    session = Session(session_id="session", user=User(user_id="user"))
+    envelope = RequestEnvelope(version="1.0", session=session, request=request)
+    skill = _build_skill_for_request_tests(FakeConversation())
+
+    response = skill.invoke(request_envelope=envelope, context=None)
+
+    assert response.response.should_end_session is False
+    assert response.response.directives[0].slot_to_elicit == "product"
+
+
 def test_builtin_cancel_keeps_the_skill_open_but_stop_still_exits():
     class FakeConversation:
         def cancel_addition(self, *_arguments):

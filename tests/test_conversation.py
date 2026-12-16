@@ -449,6 +449,8 @@ def test_requested_pack_format_with_no_match_adds_nothing(tmp_path):
 
     assert "aucun produit" in result.text
     assert "format demandé" in result.text
+    assert result.elicit_slot == "product"
+    assert result.should_end_session is False
     assert cart_adder.additions == []
 
 
@@ -470,6 +472,8 @@ def test_no_search_result_and_picnic_error_never_add(tmp_path):
     conversation = make_conversation(tmp_path, no_result, cart_adder=no_result_adder)
     result = conversation.add_product("user", "session", "introuvable", "1")
     assert "aucun produit" in result.text
+    assert result.elicit_slot == "product"
+    assert result.should_end_session is False
     assert conversation.confirm("user", "session").text.startswith("Aucun produit")
     assert no_result_adder.additions == []
 

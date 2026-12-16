@@ -49,6 +49,7 @@ Configurez ensuite le point de terminaison de la skill vers `https://<nom-d-hote
 ## Données, sécurité et limites
 
 - Les propositions en attente sont conservées au plus 10 minutes et liées à l'utilisateur et à la session Alexa. Une confirmation dans une autre session ne peut pas reprendre une ancienne proposition.
+- Si Picnic ne trouve aucun résultat, la skill garde la session ouverte et demande un autre nom de produit ou un autre format.
 - Une requête Alexa déjà traitée ne peut pas être rejouée pour ajouter une seconde fois le produit. Une opération Picnic interrompue au milieu d'un échange réseau peut avoir un résultat inconnu ; dans ce cas, la réponse demande de vérifier le panier avant toute nouvelle tentative.
 - Un HTTP 2xx du service Home Assistant confirme que l'appel a été accepté ; la skill ne relit pas le contenu du panier. En cas d'erreur réseau après l'envoi, l'ajout peut donc avoir eu lieu malgré l'absence de réponse.
 - La quantité est limitée à 1–20 par ajout. Aucun intent ne confirme un panier ou ne passe une commande.
