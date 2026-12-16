@@ -569,6 +569,31 @@ def test_standalone_spoken_mass_is_retained_in_picnic_search(tmp_path):
     assert cart_adder.additions == []
 
 
+def test_spoken_negative_discount_is_normalized_before_picnic_search(tmp_path):
+    chicken = ProductSnapshot(
+        product_id="s903",
+        name="Blanc de poulet",
+        brand="Marque",
+        format="500 g",
+        price_cents=499,
+    )
+    gateway = FakeGateway(result=[chicken])
+    cart_adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
+
+    result = conversation.add_product(
+        "user",
+        "session",
+        "Ajoute blanc de poulet négatif vingt cinq pourcents",
+        None,
+        "fr-FR",
+    )
+
+    assert gateway.search_terms == ["blanc de poulet -25%"]
+    assert "Blanc de poulet" in result.text
+    assert cart_adder.additions == []
+
+
 def test_requested_pack_format_with_no_match_adds_nothing(tmp_path):
     gateway = FakeGateway(result=[SINGLE_1L_PRODUCT])
     cart_adder = FakeCartAdder()
