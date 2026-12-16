@@ -209,7 +209,10 @@ class PicnicGateway:
     def verify_current(self, expected: ProductSnapshot):
         def operation(client):
             current = self._read_article(client, expected.product_id)
-            if current != expected:
+            if (
+                current.price_cents != expected.price_cents
+                or current.format != expected.format
+            ):
                 raise PicnicProductChanged()
             return current
 

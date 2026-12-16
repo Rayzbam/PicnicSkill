@@ -7,6 +7,7 @@ import pytest
 from picnic_skill.picnic import (
     PicnicGateway,
     PicnicProductChanged,
+    PicnicProductUnavailable,
     PicnicSession,
     PicnicSessionFile,
     ProductSnapshot,
@@ -223,7 +224,18 @@ def test_gateway_can_overfetch_candidates_for_format_filtering(tmp_path):
     assert client.article_ids == [f"s-{index}" for index in range(10)]
 
 
-def test_gateway_rejects_article_if_confirmation_details_changed(tmp_path):
+@pytest.mark.parametrize(
+    ("name", "brand", "unit_quantity", "price", "changed"),
+    [
+        ("Nouveau nom", "Marque", "1 L", 139, False),
+        ("Lait", "Nouvelle marque", "1 L", 139, False),
+        ("Lait", "Marque", "1 L", 149, True),
+        ("Lait", "Marque", "2 L", 139, True),
+    ],
+)
+def test_gateway_verifies_price_and_format_but_not_name_or_brand(
+    tmp_path, name, brand, unit_quantity, price, changed
+):
     session_file = PicnicSessionFile(tmp_path / "picnic-session.json")
     session_file.save(PicnicSession("auth-token", "device-id"))
 
@@ -240,14 +252,28 @@ def test_gateway_rejects_article_if_confirmation_details_changed(tmp_path):
         def get_article(self, product_id):
             return SimpleNamespace(
                 id=product_id,
-                name="Lait",
-                producer="Marque",
-                unit_quantity="1 L",
-                price=149,
+                name=name,
+                producer=brand,
+                unit_quantity=unit_quantity,
+                price=price,
             )
 
     gateway = PicnicGateway(session_file, client_factory=lambda **_kwargs: FakeClient())
     expected = ProductSnapshot("s-first", "Lait", "Marque", "1 L", 139)
 
-    with pytest.raises(PicnicProductChanged):
-        gateway.verify_current(expected)
+    if changed:
+        with pytest.raises(PicnicProductChanged):
+            gateway.verify_current(expected)
+    else:
+        assert gateway.verify_current(expected) == ProductSnapshot(
+            "s-first", name, brand, unit_quantity, price
+        )
+
+
+def test_gateway_rejects_article_with_unexpected_id():
+    client = SimpleNamespace(
+        get_article=lambda _product_id: SimpleNamespace(id="different-id")
+    )
+
+    with pytest.raises(PicnicProductUnavailable):
+        PicnicGateway._read_article(client, "expected-id")
