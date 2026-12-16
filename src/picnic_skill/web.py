@@ -83,10 +83,41 @@ def create_app(settings=None, gateway=None, state_store=None):
                 http_request_body=body,
             )
             request_payload = decoded.get("request")
-            if (
-                isinstance(request_payload, dict)
-                and request_payload.get("type") == "LaunchRequest"
-            ):
+            request_type = (
+                request_payload.get("type")
+                if isinstance(request_payload, dict)
+                else None
+            )
+            intent_payload = (
+                request_payload.get("intent")
+                if isinstance(request_payload, dict)
+                else None
+            )
+            intent_name = (
+                intent_payload.get("name")
+                if isinstance(intent_payload, dict)
+                else None
+            )
+            slots_payload = (
+                intent_payload.get("slots")
+                if isinstance(intent_payload, dict)
+                else None
+            )
+            choice_slot = (
+                slots_payload.get("choice")
+                if isinstance(slots_payload, dict)
+                else None
+            )
+            choice_filled = (
+                isinstance(choice_slot, dict) and bool(choice_slot.get("value"))
+            )
+            app.logger.warning(
+                "Alexa request: type=%s intent=%s choice_filled=%s",
+                request_type,
+                intent_name,
+                choice_filled,
+            )
+            if request_type == "LaunchRequest":
                 app.logger.warning("Alexa LaunchResponse: %s", response_body)
             return Response(json.dumps(response_body), mimetype="application/json")
         except UnicodeDecodeError:

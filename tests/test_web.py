@@ -5,7 +5,7 @@ from picnic_skill.config import Settings
 from picnic_skill.state import StateStore
 
 
-def test_alexa_endpoint_serializes_and_logs_launch_response(
+def test_alexa_endpoint_serializes_and_logs_request_metadata(
     monkeypatch, tmp_path, caplog
 ):
     response_body = {
@@ -45,12 +45,33 @@ def test_alexa_endpoint_serializes_and_logs_launch_response(
 
     with app.test_client() as client:
         with caplog.at_level("WARNING"):
-            response = client.post(
+            launch_response = client.post(
                 "/alexa",
                 json={"request": {"type": "LaunchRequest"}},
             )
+            choice_response = client.post(
+                "/alexa",
+                json={
+                    "request": {
+                        "type": "IntentRequest",
+                        "intent": {
+                            "name": "ChoisirProduitIntent",
+                            "slots": {
+                                "choice": {"value": "selection-secret"},
+                            },
+                        },
+                    }
+                },
+            )
 
-    assert response.status_code == 200
-    assert response.mimetype == "application/json"
-    assert response.json == response_body
+    assert launch_response.status_code == 200
+    assert launch_response.mimetype == "application/json"
+    assert launch_response.json == response_body
+    assert choice_response.status_code == 200
+    assert choice_response.json == response_body
+    assert (
+        "Alexa request: type=IntentRequest intent=ChoisirProduitIntent "
+        "choice_filled=True"
+    ) in caplog.text
+    assert "selection-secret" not in caplog.text
     assert "Alexa LaunchResponse:" in caplog.text
