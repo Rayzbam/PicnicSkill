@@ -63,13 +63,13 @@ def _build_product_request_patterns(number_parser_type):
         ),
         pack_count_query=re.compile(
             rf"\bpacks?\s+de\s+(?P<count>{quantity_token})"
-            rf"(?!\s*(?:[x×]|{unit_pattern}\b))"
+            rf"(?!\s*(?:[x×]|(?:{unit_pattern})\b))"
             rf"(?P<container_phrase>\s+(?:{_PACK_CONTAINER_WORDS})"
             r"\b)?(?:\s+de\b)?",
             re.IGNORECASE,
         ),
         pack_count_prefix_query=re.compile(
-            rf"^(?P<count>{quantity_token})(?!\s*(?:[x×]|{unit_pattern}\b))"
+            rf"^(?P<count>{quantity_token})(?!\s*(?:[x×]|(?:{unit_pattern})\b))"
             rf"(?P<container_phrase>\s+(?:{_PACK_CONTAINER_WORDS})"
             r"\b)?(?:\s+de\b)?\s*"
             r"(?P<product>.+)$",
@@ -350,7 +350,7 @@ class PicnicConversation:
         except PicnicProductChanged:
             self.state_store.complete_addition(user_key, session_key, False)
             return ConversationResponse(
-                "Le nom, le format ou le prix a changé depuis le récapitulatif. "
+                "Le format ou le prix a changé depuis le récapitulatif. "
                 "Je n'ai rien ajouté. Recommencez pour vérifier le produit."
             )
         except PicnicProductUnavailable:

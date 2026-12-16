@@ -417,6 +417,75 @@ def test_spoken_pack_count_and_measure_filter_results(tmp_path):
     assert cart_adder.additions == []
 
 
+@pytest.mark.parametrize(
+    "utterance",
+    [
+        "ajoute un pack de six lait cinquante cl",
+        "pack de six lait cinquante cl",
+        "un pack de 6 lait 50cl",
+    ],
+)
+def test_pack_count_before_lait_is_excluded_from_search_and_filters_results(
+    tmp_path, utterance
+):
+    smaller_pack = ProductSnapshot(
+        product_id="s800",
+        name="Lait demi-écrémé",
+        brand="Pâturages",
+        format="3 x 50 cl",
+        price_cents=259,
+    )
+    gateway = FakeGateway(result=[PACK_50CL_PRODUCT, smaller_pack, PACK_1L_PRODUCT])
+    cart_adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
+
+    result = conversation.add_product("user", "session", utterance, None, "fr-FR")
+
+    assert gateway.search_terms == ["lait 50cl"]
+    assert "format 6 x 50 cl" in result.text
+    assert "format 3 x 50 cl" not in result.text
+    assert "format 6 x 1 L" not in result.text
+    assert cart_adder.additions == []
+
+
+@pytest.mark.parametrize("product_name", ["légumes", "clémentines", "yaourts"])
+@pytest.mark.parametrize("prefix", ["un pack de", "pack de"])
+def test_pack_count_before_product_is_excluded_and_filters_results(
+    tmp_path, product_name, prefix
+):
+    six_pack = ProductSnapshot("six", product_name, None, "6 x 50 cl", 400)
+    three_pack = ProductSnapshot("three", product_name, None, "3 x 50 cl", 200)
+    gateway = FakeGateway(result=[six_pack, three_pack])
+    cart_adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
+
+    result = conversation.add_product(
+        "user", "session", f"{prefix} six {product_name}", None, "fr-FR"
+    )
+
+    assert gateway.search_terms == [product_name]
+    assert "format 6 x 50 cl" in result.text
+    assert "format 3 x 50 cl" not in result.text
+    assert cart_adder.additions == []
+
+
+def test_pack_with_six_litres_keeps_the_measure_not_a_pack_count(tmp_path):
+    pack = ProductSnapshot("two", "Lait", None, "2 x 6 L", 400)
+    different_measure = ProductSnapshot("six", "Lait", None, "6 x 1 L", 200)
+    gateway = FakeGateway(result=[pack, different_measure])
+    cart_adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
+
+    result = conversation.add_product(
+        "user", "session", "un pack de 6 litres de lait", None, "fr-FR"
+    )
+
+    assert gateway.search_terms == ["6l de lait"]
+    assert "format 2 x 6 L" in result.text
+    assert "format 6 x 1 L" not in result.text
+    assert cart_adder.additions == []
+
+
 def test_full_add_product_utterance_cleans_skill_command_before_search(tmp_path):
     gateway = FakeGateway(result=[PACK_50CL_PRODUCT])
     cart_adder = FakeCartAdder()
