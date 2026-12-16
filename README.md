@@ -6,6 +6,8 @@ Le service utilise l'API non officielle [`python-picnic-api2==2.0.4`](https://py
 
 Pour présenter les résultats, la skill utilise les données de recherche quand l'identifiant, le nom, le format et un prix unique sont disponibles. Si le nom, le format ou le prix manque, elle essaie de lire les détails de l'article ; sans identifiant valide, ou si le prix ou le format reste incertain, elle écarte le résultat. Les fourchettes de prix et les articles dont les détails ne donnent qu'un prix par unité de pack sont considérés comme ambigus et ne sont pas proposés.
 
+Pour connaître le montant actuel du panier sans le modifier, dites « Alexa, demande à Courses Picnic quel est le prix de mon panier ». La skill lit le champ `total_price` renvoyé par Picnic, en centimes, puis termine la session. Ce montant peut évoluer ; la correspondance avec le montant final à payer, notamment les éventuels frais ou consignes, n'a pas été vérifiée.
+
 ## Déploiement dans Dockge
 
 Le dépôt contient `compose.yaml` et un `Dockerfile`. Depuis un terminal de la VM, récupérez le dépôt dans un répertoire géré par Dockge, puis créez la configuration locale :
@@ -42,7 +44,7 @@ La persistance et le renouvellement du jeton n'ont pas été vérifiés en condi
 
 ## Configuration Alexa
 
-Le fichier `models/fr-FR-intents.json` contient le modèle d'interaction complet au format JSON de la console Alexa Developer pour `fr-FR`, avec le nom d'invocation `courses picnic`, les intents, les slots, le dialogue et les prompts d'élicitation. Chaque slot marqué `elicitationRequired` doit référencer un prompt non vide déclaré dans `prompts`, sinon Alexa refuse de construire le modèle. Dans la console Alexa Developer, remplace le modèle `fr-FR` par ce JSON si tu n'y as pas d'autres intents ou réglages à conserver ; sinon, fusionne les entrées nécessaires et garde une copie de sauvegarde.
+Le fichier `models/fr-FR-intents.json` contient le modèle d'interaction complet au format JSON de la console Alexa Developer pour `fr-FR`, avec le nom d'invocation `courses picnic`, les intents, les slots, le dialogue et les prompts d'élicitation. Chaque slot marqué `elicitationRequired` doit référencer un prompt non vide déclaré dans `prompts`, sinon Alexa refuse de construire le modèle. Dans la console Alexa Developer, remplace le modèle `fr-FR` par ce JSON si tu n'y as pas d'autres intents ou réglages à conserver ; sinon, fusionne les entrées nécessaires et garde une copie de sauvegarde. Enregistre et reconstruis le modèle pour activer notamment la question sur le prix du panier.
 
 Les directives `Dialog.ElicitSlot` nécessitent la configuration `dialog`, et l'exemple de slot `{choice}` permet à Alexa de reconnaître une réponse comme « un ». Alexa interdit de combiner le slot phrase `AMAZON.SearchQuery` avec un autre slot dans le même énoncé. Pour fournir une quantité dès la recherche, dis explicitement « ajoute deux unités de pain aux courses » ; la skill extrait la quantité du texte capturé dans `product`. Ne remets pas de slot `{quantity}` dans les énoncés `AddProductIntent`. Enregistre puis reconstruis le modèle dans la console : cette configuration Alexa est distincte du pull et du rebuild Docker. L'identifiant de skill reste `amzn1.ask.skill.0ec0a61b-9d46-42a6-b793-86e08adab36b`.
 

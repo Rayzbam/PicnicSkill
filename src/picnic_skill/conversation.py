@@ -124,6 +124,17 @@ class PicnicConversation:
         self.pending_lifetime_seconds = pending_lifetime_seconds
         self.max_quantity = max_quantity
 
+    def cart_total(self):
+        try:
+            total = self.gateway.get_cart_total()
+        except PicnicOperationError:
+            return ConversationResponse(
+                "Je ne peux pas consulter le montant du panier Picnic pour le moment."
+            )
+        return ConversationResponse(
+            f"Le montant actuel de votre panier Picnic est de {self._format_price(total)}."
+        )
+
     def add_product(
         self, user_id, session_id, search_term, quantity_value, locale=None
     ):

@@ -25,6 +25,9 @@ def test_interaction_model_supports_manual_slot_elicitation():
     assert "Ajoute {product}" in add_product_samples
     assert "Ajouter {product}" in add_product_samples
     assert "Je veux {product}" in add_product_samples
+    cart_intent = language_intents["CartTotalIntent"]
+    assert cart_intent["slots"] == []
+    assert "quel est le prix de mon panier" in cart_intent["samples"]
     cancel_addition_samples = language_intents["CancelAdditionIntent"]["samples"]
     assert {
         "annule l'ajout",

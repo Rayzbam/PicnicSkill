@@ -120,6 +120,37 @@ def make_conversation(tmp_path, gateway, now=None, cart_adder=None):
     )
 
 
+@pytest.mark.parametrize(
+    ("total", "expected"), [(0, "0,00 euros"), (1234, "12,34 euros")]
+)
+def test_cart_total_is_announced_without_adding_a_product(tmp_path, total, expected):
+    gateway = FakeGateway()
+    gateway.get_cart_total = lambda: total
+    cart_adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
+
+    response = conversation.cart_total()
+
+    assert expected in response.text
+    assert response.should_end_session
+    assert cart_adder.additions == []
+
+
+def test_cart_total_failure_is_announced_without_adding_a_product(tmp_path):
+    gateway = FakeGateway()
+    cart_adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
+
+    def fail():
+        raise PicnicOperationError("unavailable")
+
+    gateway.get_cart_total = fail
+    response = conversation.cart_total()
+
+    assert "ne peux pas consulter" in response.text
+    assert cart_adder.additions == []
+
+
 def test_success_adds_exact_id_only_after_yes(tmp_path):
     gateway = FakeGateway()
     cart_adder = FakeCartAdder()

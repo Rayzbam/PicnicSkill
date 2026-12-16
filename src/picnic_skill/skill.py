@@ -101,6 +101,20 @@ class AddProductHandler(AbstractRequestHandler):
         return _response(handler_input, result, response_intent)
 
 
+class CartTotalHandler(AbstractRequestHandler):
+    def __init__(self, conversation):
+        self.conversation = conversation
+
+    def can_handle(self, handler_input):
+        return (
+            _request_type(handler_input) == "IntentRequest"
+            and _intent_name(handler_input) == "CartTotalIntent"
+        )
+
+    def handle(self, handler_input):
+        return _response(handler_input, self.conversation.cart_total())
+
+
 class ChooseProductHandler(AbstractRequestHandler):
     def __init__(self, conversation):
         self.conversation = conversation
