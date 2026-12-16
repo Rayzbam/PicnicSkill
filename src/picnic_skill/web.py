@@ -1,6 +1,5 @@
 import json
 
-from ask_sdk_core.exceptions import AskSdkException
 from ask_sdk_core.skill_builder import SkillBuilder
 from ask_sdk_webservice_support.verifier import VerificationException
 from ask_sdk_webservice_support.webservice_handler import WebserviceSkillHandler
@@ -24,6 +23,26 @@ from picnic_skill.skill import (
     UnhandledIntentHandler,
 )
 from picnic_skill.state import StateStore
+
+
+def _alexa_error_response():
+    return {
+        "version": "1.0",
+        "sessionAttributes": {},
+        "response": {
+            "outputSpeech": {
+                "type": "PlainText",
+                "text": "Un problème est survenu. Veuillez réessayer.",
+            },
+            "shouldEndSession": False,
+            "reprompt": {
+                "outputSpeech": {
+                    "type": "PlainText",
+                    "text": "Dites le produit à rechercher ou dites stop.",
+                }
+            },
+        },
+    }
 
 
 def create_app(settings=None, gateway=None, state_store=None):
@@ -73,31 +92,98 @@ def create_app(settings=None, gateway=None, state_store=None):
 
     @app.post("/alexa")
     def alexa():
+        request_type = None
+        intent_name = None
+        choice_filled = False
         try:
             body = request.get_data(cache=False).decode("utf-8")
             decoded = json.loads(body)
             if not isinstance(decoded, dict):
                 return jsonify({"error": "invalid_request"}), 400
+            request_payload = decoded.get("request")
+            request_type = (
+                request_payload.get("type")
+                if isinstance(request_payload, dict)
+                else None
+            )
+            intent_payload = (
+                request_payload.get("intent")
+                if isinstance(request_payload, dict)
+                else None
+            )
+            intent_name = (
+                intent_payload.get("name")
+                if isinstance(intent_payload, dict)
+                else None
+            )
+            slots_payload = (
+                intent_payload.get("slots")
+                if isinstance(intent_payload, dict)
+                else None
+            )
+            choice_slot = (
+                slots_payload.get("choice")
+                if isinstance(slots_payload, dict)
+                else None
+            )
+            choice_filled = (
+                isinstance(choice_slot, dict) and bool(choice_slot.get("value"))
+            )
             response_body = webservice_handler.verify_request_and_dispatch(
                 http_request_headers=request.headers,
                 http_request_body=body,
             )
-            request_payload = decoded.get("request")
-            if (
-                isinstance(request_payload, dict)
-                and request_payload.get("type") == "LaunchRequest"
-            ):
+            app.logger.warning(
+                "Alexa request: type=%s intent=%s choice_filled=%s",
+                request_type,
+                intent_name,
+                choice_filled,
+            )
+            if request_type in ("LaunchRequest", "IntentRequest"):
+                response_payload = (
+                    response_body.get("response")
+                    if isinstance(response_body, dict)
+                    else None
+                )
+                output_speech = (
+                    response_payload.get("outputSpeech")
+                    if isinstance(response_payload, dict)
+                    else None
+                )
+                if not isinstance(output_speech, dict) or not (
+                    output_speech.get("text") or output_speech.get("ssml")
+                ):
+                    app.logger.error(
+                        "Alexa response had no speech: type=%s intent=%s",
+                        request_type,
+                        intent_name,
+                    )
+                    return jsonify(_alexa_error_response()), 200
+            if request_type == "LaunchRequest":
                 app.logger.warning("Alexa LaunchResponse: %s", response_body)
             return Response(json.dumps(response_body), mimetype="application/json")
         except UnicodeDecodeError:
             return jsonify({"error": "invalid_request"}), 400
+        except json.JSONDecodeError:
+            return jsonify({"error": "invalid_request"}), 400
         except VerificationException:
             return jsonify({"error": "request_verification_failed"}), 400
-        except AskSdkException:
-            return jsonify({"error": "skill_request_failed"}), 500
+        except Exception as error:
+            app.logger.error(
+                "Alexa request failed: error_type=%s type=%s intent=%s "
+                "choice_filled=%s",
+                type(error).__name__,
+                request_type,
+                intent_name,
+                choice_filled,
+            )
+            return jsonify(_alexa_error_response()), 200
 
     @app.errorhandler(413)
     def request_too_large(_error):
+        if request.path == "/alexa":
+            app.logger.error("Alexa request failed: request_too_large")
+            return jsonify(_alexa_error_response()), 200
         return jsonify({"error": "request_too_large"}), 413
 
     return app
