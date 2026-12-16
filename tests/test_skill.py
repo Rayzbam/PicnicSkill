@@ -19,6 +19,7 @@ from picnic_skill.skill import (
     AddProductHandler,
     CancelAdditionHandler,
     CancelHandler,
+    CartTotalHandler,
     ChooseProductHandler,
     FallbackHandler,
     HelpHandler,
@@ -175,6 +176,7 @@ def _build_skill_for_request_tests(conversation):
     skill_builder = SkillBuilder()
     for handler in (
         AddProductHandler(conversation),
+        CartTotalHandler(conversation),
         ChooseProductHandler(conversation),
         YesHandler(conversation),
         NoHandler(conversation),
@@ -199,6 +201,25 @@ def test_launch_request_dispatches_with_ask_sdk_model_object():
 
     assert response.response.should_end_session is False
     assert "ajoute du lait" in response.response.output_speech.ssml
+
+
+def test_cart_total_intent_dispatches_and_ends_the_session():
+    class FakeConversation:
+        def cart_total(self):
+            return ConversationResponse("Votre panier coûte 12,34 euros.")
+
+    request = IntentRequest(
+        locale="fr-FR", intent=Intent(name="CartTotalIntent", slots={})
+    )
+    skill = _build_skill_for_request_tests(FakeConversation())
+
+    response = skill.invoke(
+        request_envelope=RequestEnvelope(version="1.0", request=request),
+        context=None,
+    )
+
+    assert "12,34 euros" in response.response.output_speech.ssml
+    assert response.response.should_end_session is True
 
 
 def test_add_product_handler_handles_intent_request_model_object():

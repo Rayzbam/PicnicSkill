@@ -14,6 +14,7 @@ from picnic_skill.skill import (
     AddProductHandler,
     CancelAdditionHandler,
     CancelHandler,
+    CartTotalHandler,
     ChooseProductHandler,
     FallbackHandler,
     HelpHandler,
@@ -63,6 +64,7 @@ def create_app(settings=None, gateway=None, state_store=None):
     skill_builder = SkillBuilder()
     for handler in (
         AddProductHandler(conversation),
+        CartTotalHandler(conversation),
         ChooseProductHandler(conversation),
         YesHandler(conversation),
         NoHandler(conversation),

@@ -195,6 +195,17 @@ class PicnicGateway:
         products = self.search(search_term)
         return products[0] if products else None
 
+    def get_cart_total(self):
+        def operation(client):
+            cart = client.get_cart()
+            total = getattr(cart, "total_price", None)
+            if isinstance(total, bool) or not isinstance(total, int) or total < 0:
+                _LOGGER.warning("Picnic cart total is unavailable or invalid")
+                raise PicnicOperationError("Picnic cart total is unavailable")
+            return total
+
+        return self._run(operation)
+
     def get_article(self, product_id: str):
         return self._run(lambda client: self._read_article(client, product_id))
 

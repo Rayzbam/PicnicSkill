@@ -32,6 +32,18 @@
           ]
         },
         {
+          "name": "CartTotalIntent",
+          "slots": [],
+          "samples": [
+            "quel est le prix de mon panier",
+            "quel est le montant de mon panier",
+            "combien coûte mon panier",
+            "combien coûte mon panier picnic",
+            "quel est le total de mon panier",
+            "donne moi le prix de mon panier"
+          ]
+        },
+        {
           "name": "ChooseProductIntent",
           "slots": [
             {

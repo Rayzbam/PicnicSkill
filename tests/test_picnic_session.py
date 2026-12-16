@@ -3,11 +3,13 @@ import os
 from types import SimpleNamespace
 
 import pytest
+import requests
 from python_picnic_api2.models.search import SearchResultItem
 
 from picnic_skill.conversation import PicnicConversation
 from picnic_skill.picnic import (
     PicnicGateway,
+    PicnicOperationError,
     PicnicProductChanged,
     PicnicProductUnavailable,
     PicnicSession,
@@ -153,6 +155,36 @@ def test_complete_search_result_needs_no_article_call(search_gateway):
         )
     ]
     assert client.article_ids == []
+
+
+@pytest.mark.parametrize("total", [0, 449])
+def test_cart_total_returns_the_picnic_amount_in_cents(search_gateway, total):
+    gateway, client = search_gateway
+    client.get_cart = lambda: SimpleNamespace(total_price=total)
+
+    assert gateway.get_cart_total() == total
+
+
+@pytest.mark.parametrize("total", [None, -1, True, "449"])
+def test_invalid_cart_total_is_not_reported_as_a_price(search_gateway, total, caplog):
+    gateway, client = search_gateway
+    client.get_cart = lambda: SimpleNamespace(total_price=total)
+
+    with pytest.raises(PicnicOperationError):
+        gateway.get_cart_total()
+
+    assert "cart total is unavailable or invalid" in caplog.text
+
+
+def test_cart_total_network_failure_is_reported(search_gateway):
+    gateway, client = search_gateway
+
+    def fail():
+        raise requests.Timeout("unavailable")
+
+    client.get_cart = fail
+    with pytest.raises(PicnicOperationError):
+        gateway.get_cart_total()
 
 
 @pytest.mark.parametrize("incomplete", [False, True])
