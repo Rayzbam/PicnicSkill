@@ -3,8 +3,11 @@ import hmac
 import re
 import time
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 
 from picnic_skill.picnic import (
+    MAX_FILTERED_SEARCH_RESULTS,
+    MAX_SEARCH_RESULTS,
     PicnicOperationError,
     PicnicProductChanged,
     PicnicProductUnavailable,
@@ -36,12 +39,70 @@ _FRENCH_QUANTITIES = {
     "dix-neuf": "19",
     "vingt": "20",
 }
+_QUANTITY_TOKEN = (
+    r"\d+|un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze|"
+    r"treize|quatorze|quinze|seize|dix-sept|dix-huit|dix-neuf|vingt"
+)
 _QUANTITY_PREFIX = re.compile(
-    r"^(?P<quantity>\d+|un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|"
-    r"dix|onze|douze|treize|quatorze|quinze|seize|dix-sept|dix-huit|"
-    r"dix-neuf|vingt)\s+unit(?:é|e)s?\s+de\s+(?P<product>.+)$",
+    rf"^(?P<quantity>{_QUANTITY_TOKEN})\s+unit(?:é|e)s?\s+de\s+(?P<product>.+)$",
     re.IGNORECASE,
 )
+_PACK_QUANTITY_PREFIX = re.compile(
+    rf"^(?P<quantity>{_QUANTITY_TOKEN})\s+packs?\s+(?:de\s+|d['’])"
+    r"(?P<product>.+)$",
+    re.IGNORECASE,
+)
+_ITEM_QUANTITY_PREFIX = re.compile(
+    rf"^(?P<quantity>{_QUANTITY_TOKEN})\s+(?P<product>.+)$",
+    re.IGNORECASE,
+)
+_PACK_WORD = re.compile(r"\bpacks?\b", re.IGNORECASE)
+_MEASURE_UNIT_PATTERN = (
+    r"millilitres?|centilitres?|kilogrammes?|milligrammes?|"
+    r"grammes?|ml|cl|kg|mg|l|g"
+)
+_MEASURE_PATTERN = (
+    rf"(?P<amount>\d+(?:[.,]\d+)?)\s*(?P<unit>{_MEASURE_UNIT_PATTERN})\b"
+)
+_MEASURE_QUERY = re.compile(_MEASURE_PATTERN, re.IGNORECASE)
+_PACK_MEASURE_QUERY = re.compile(
+    rf"(?P<count>\d+)\s*[x×]\s*{_MEASURE_PATTERN}", re.IGNORECASE
+)
+_PACK_CONTAINER_WORDS = (
+    r"unités?|bouteilles?|canettes?|pots?|boîtes?|sachets?"
+)
+_PACK_COUNT_QUERY = re.compile(
+    rf"\bpacks?\s+de\s+(?P<count>\d+)"
+    rf"(?!\s*(?:[x×]|{_MEASURE_UNIT_PATTERN}\b))"
+    rf"(?:\s+{_PACK_CONTAINER_WORDS})?(?:\s+de\b)?",
+    re.IGNORECASE,
+)
+_PACK_COUNT_PREFIX_QUERY = re.compile(
+    rf"^(?P<count>\d+)(?!\s*(?:[x×]|{_MEASURE_UNIT_PATTERN}\b))"
+    rf"(?:\s+(?:(?:{_PACK_CONTAINER_WORDS})(?:\s+de)?|de)\s*)?"
+    r"(?P<product>.+)$",
+    re.IGNORECASE,
+)
+_PRODUCT_FORMAT = re.compile(
+    r"^\s*(?:(?P<count>\d+)\s*[x×]\s*)?"
+    rf"(?P<amount>\d+(?:[.,]\d+)?)\s*(?P<unit>{_MEASURE_UNIT_PATTERN})\b",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class ProductFormatPreference:
+    pack_requested: bool = False
+    pack_count: int | None = None
+    measure: tuple[str, Decimal] | None = None
+
+    @property
+    def is_active(self):
+        return (
+            self.pack_requested
+            or self.pack_count is not None
+            or self.measure is not None
+        )
 
 
 @dataclass(frozen=True)
@@ -78,13 +139,18 @@ class PicnicConversation:
             )
         user_key, session_key = scope
         term = search_term.strip() if isinstance(search_term, str) else ""
-        term, phrase_quantity = self._extract_explicit_quantity(term)
+        if len(term) > 120:
+            self.state_store.discard_pending(user_key, session_key)
+            return ConversationResponse(
+                "La recherche est trop longue. Rien n'a été ajouté."
+            )
+        term, phrase_quantity, format_preference = self._extract_product_request(term)
         if quantity_value is None:
             quantity_value = phrase_quantity
         pending = self.state_store.get_pending(user_key, session_key)
         if (
             pending is not None
-            and pending.status == "quantity"
+            and pending.status in ("quantity", "quantity_after_choice")
             and (not term or self._normalize(term) == self._normalize(pending.search_term))
         ):
             return self._handle_quantity(
@@ -102,7 +168,14 @@ class PicnicConversation:
                 should_end_session=False,
             )
         try:
-            products = self.gateway.search(term)
+            products = self.gateway.search(
+                term,
+                max_results=(
+                    MAX_FILTERED_SEARCH_RESULTS
+                    if format_preference.is_active
+                    else MAX_SEARCH_RESULTS
+                ),
+            )
         except PicnicOperationError:
             self.state_store.discard_pending(user_key, session_key)
             return ConversationResponse(
@@ -113,6 +186,18 @@ class PicnicConversation:
             return ConversationResponse(
                 "Je n'ai trouvé aucun produit correspondant chez Picnic. Rien n'a été ajouté."
             )
+        if format_preference.is_active:
+            products = [
+                product
+                for product in products
+                if self._matches_product_format(product.format, format_preference)
+            ][:MAX_SEARCH_RESULTS]
+            if not products:
+                self.state_store.discard_pending(user_key, session_key)
+                return ConversationResponse(
+                    "Je n'ai trouvé aucun produit correspondant au format demandé. "
+                    "Rien n'a été ajouté."
+                )
         quantity = self._parse_quantity(quantity_value)
         expires_at = int(self.now()) + self.pending_lifetime_seconds
         if len(products) > 1:
@@ -120,12 +205,12 @@ class PicnicConversation:
                 user_key,
                 session_key,
                 term,
-                products[:3],
+                products[:MAX_SEARCH_RESULTS],
                 quantity,
                 expires_at,
             )
             return ConversationResponse(
-                self._choice_prompt(products[:3], quantity),
+                self._choice_prompt(products[:MAX_SEARCH_RESULTS], quantity),
                 elicit_slot="choice",
                 should_end_session=False,
             )
@@ -155,7 +240,10 @@ class PicnicConversation:
             )
         user_key, session_key = scope
         pending = self.state_store.get_pending(user_key, session_key)
-        if pending is not None and pending.status == "quantity":
+        if pending is not None and pending.status in (
+            "quantity",
+            "quantity_after_choice",
+        ):
             return self._handle_quantity(
                 user_key, session_key, pending, quantity_value
             )
@@ -194,6 +282,16 @@ class PicnicConversation:
                 elicit_slot="quantity",
                 should_end_session=False,
             )
+        if pending.status == "quantity_after_choice":
+            selected = self.state_store.claim_selected_product(
+                user_key, session_key, quantity
+            )
+            if selected is None:
+                return ConversationResponse(
+                    "Cette sélection a expiré. Recommencez la recherche. "
+                    "Rien n'a été ajouté."
+                )
+            return self._add_claimed_product(user_key, session_key, selected)
         try:
             current = self.gateway.get_article(pending.product.product_id)
         except PicnicOperationError:
@@ -234,35 +332,38 @@ class PicnicConversation:
             return ConversationResponse(
                 "Aucun produit exact n'attend votre confirmation. Rien n'a été ajouté."
             )
+        return self._add_claimed_product(user_key, session_key, pending)
+
+    def _add_claimed_product(self, user_key, session_key, pending):
         try:
             self.gateway.verify_current(pending.product)
             self.cart_adder.add_product(
                 pending.product.product_id, pending.quantity
             )
         except PicnicProductChanged:
-            self.state_store.complete_confirmation(user_key, session_key, False)
+            self.state_store.complete_addition(user_key, session_key, False)
             return ConversationResponse(
                 "Le nom, le format ou le prix a changé depuis le récapitulatif. "
                 "Je n'ai rien ajouté. Recommencez pour vérifier le produit."
             )
         except PicnicProductUnavailable:
-            self.state_store.complete_confirmation(user_key, session_key, False)
+            self.state_store.complete_addition(user_key, session_key, False)
             return ConversationResponse(
                 "Ce produit n'est plus disponible. Rien n'a été ajouté."
             )
         except PicnicOperationError:
-            self.state_store.complete_confirmation(user_key, session_key, False)
+            self.state_store.complete_addition(user_key, session_key, False)
             return ConversationResponse(
                 "Je ne peux pas confirmer le résultat de l'ajout. Vérifiez votre "
                 "panier Picnic avant de réessayer."
             )
         except HomeAssistantServiceError:
-            self.state_store.complete_confirmation(user_key, session_key, False)
+            self.state_store.complete_addition(user_key, session_key, False)
             return ConversationResponse(
                 "Je ne peux pas confirmer le résultat auprès de Home Assistant. "
                 "Vérifiez votre panier Picnic avant de réessayer."
             )
-        self.state_store.complete_confirmation(user_key, session_key, True)
+        self.state_store.complete_addition(user_key, session_key, True)
         return ConversationResponse("Le produit a été ajouté à votre panier Picnic.")
 
     def refuse(self, user_id, session_id):
@@ -300,6 +401,150 @@ class PicnicConversation:
             match.group("product").strip(),
             _FRENCH_QUANTITIES.get(quantity, quantity),
         )
+
+    @classmethod
+    def _extract_product_request(cls, search_term):
+        quantity = None
+        match = _PACK_QUANTITY_PREFIX.fullmatch(search_term)
+        pack_requested = match is not None
+        if match is not None:
+            quantity = _FRENCH_QUANTITIES.get(
+                match.group("quantity").casefold(), match.group("quantity")
+            )
+            term = match.group("product")
+        else:
+            term, quantity = cls._extract_explicit_quantity(search_term)
+
+        count_match = _PACK_COUNT_QUERY.search(term)
+        requested_pack_count = (
+            cls._parse_count(count_match.group("count")) if count_match else None
+        )
+        if count_match is not None:
+            term = _PACK_COUNT_QUERY.sub(" ", term, count=1)
+        elif pack_requested:
+            count_match = _PACK_COUNT_PREFIX_QUERY.fullmatch(term)
+            if count_match is not None:
+                requested_pack_count = cls._parse_count(count_match.group("count"))
+                term = count_match.group("product")
+            elif term.strip().isdecimal():
+                requested_pack_count = cls._parse_count(term.strip())
+                term = ""
+
+        pack_size = _PACK_MEASURE_QUERY.search(term)
+        pack_count = requested_pack_count
+        if pack_size is not None:
+            pack_count = cls._parse_count(pack_size.group("count"))
+        measure_match = pack_size or _MEASURE_QUERY.search(term)
+        measure = (
+            cls._to_base_measure(
+                measure_match.group("amount"), measure_match.group("unit")
+            )
+            if measure_match
+            else None
+        )
+        pack_requested = (
+            pack_requested
+            or count_match is not None
+            or pack_size is not None
+            or bool(_PACK_WORD.search(term))
+        )
+
+        term = _PACK_MEASURE_QUERY.sub(" ", term)
+        term = _MEASURE_QUERY.sub(" ", term)
+        term = _PACK_WORD.sub(" ", term)
+        term = re.sub(
+            r"^\s*(?:(?:de|du|des)\s+|d['’]\s*)+",
+            "",
+            term,
+            flags=re.IGNORECASE,
+        )
+        term = " ".join(term.split()).strip(" ,.;")
+
+        if quantity is None:
+            match = _ITEM_QUANTITY_PREFIX.fullmatch(term)
+            if match is not None:
+                quantity = _FRENCH_QUANTITIES.get(
+                    match.group("quantity").casefold(), match.group("quantity")
+                )
+                term = match.group("product").strip()
+
+        if term.casefold() in ("un", "une"):
+            term = ""
+
+        return (
+            term,
+            quantity,
+            ProductFormatPreference(
+                pack_requested=pack_requested,
+                pack_count=pack_count,
+                measure=measure,
+            ),
+        )
+
+    @classmethod
+    def _matches_product_format(cls, product_format, preference):
+        if not isinstance(product_format, str):
+            return False
+        match = _PRODUCT_FORMAT.match(product_format)
+        if match is None:
+            return False
+        pack_count = (
+            cls._parse_count(match.group("count")) if match.group("count") else None
+        )
+        measure = cls._to_base_measure(
+            match.group("amount"), match.group("unit")
+        )
+        if measure is None:
+            return False
+        if preference.pack_requested and pack_count is None:
+            return False
+        if preference.pack_count is not None and pack_count != preference.pack_count:
+            return False
+        if preference.measure is not None:
+            return measure == preference.measure
+        return True
+
+    @staticmethod
+    def _to_base_measure(amount, unit):
+        if len(amount) > 24:
+            return None
+        try:
+            value = Decimal(amount.replace(",", "."))
+        except InvalidOperation:
+            return None
+        normalized_unit = unit.casefold()
+        units = {
+            "ml": ("volume", Decimal("1")),
+            "millilitre": ("volume", Decimal("1")),
+            "millilitres": ("volume", Decimal("1")),
+            "cl": ("volume", Decimal("10")),
+            "centilitre": ("volume", Decimal("10")),
+            "centilitres": ("volume", Decimal("10")),
+            "l": ("volume", Decimal("1000")),
+            "litre": ("volume", Decimal("1000")),
+            "litres": ("volume", Decimal("1000")),
+            "mg": ("mass", Decimal("1")),
+            "milligramme": ("mass", Decimal("1")),
+            "milligrammes": ("mass", Decimal("1")),
+            "g": ("mass", Decimal("1000")),
+            "gramme": ("mass", Decimal("1000")),
+            "grammes": ("mass", Decimal("1000")),
+            "kg": ("mass", Decimal("1000000")),
+            "kilogramme": ("mass", Decimal("1000000")),
+            "kilogrammes": ("mass", Decimal("1000000")),
+        }
+        unit_definition = units.get(normalized_unit)
+        if unit_definition is None:
+            return None
+        dimension, multiplier = unit_definition
+        return dimension, value * multiplier
+
+    @staticmethod
+    def _parse_count(value):
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
 
     @staticmethod
     def _parse_choice(value, candidate_count):

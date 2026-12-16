@@ -141,7 +141,7 @@ class StateStore:
             cursor = connection.execute(
                 """
                 UPDATE pending_actions
-                SET status = 'quantity',
+                SET status = 'quantity_after_choice',
                     product_id = ?,
                     product_name = ?,
                     brand = ?,
@@ -165,12 +165,57 @@ class StateStore:
             if cursor.rowcount != 1:
                 return None
             return PendingAction(
-                status="quantity",
+                status="quantity_after_choice",
                 search_term=row["search_term"],
                 product=product,
                 quantity=row["quantity"],
                 expires_at=row["expires_at"],
             )
+
+    def claim_selected_product(self, user_key, session_key, quantity):
+        now = int(self.now())
+        with self._lock, self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                """
+                SELECT * FROM pending_actions
+                WHERE user_key = ? AND session_key = ?
+                """,
+                (user_key, session_key),
+            ).fetchone()
+            if (
+                row is None
+                or row["status"] != "quantity_after_choice"
+                or row["expires_at"] <= now
+            ):
+                if row is not None and row["expires_at"] <= now:
+                    connection.execute(
+                        """
+                        DELETE FROM pending_actions
+                        WHERE user_key = ? AND session_key = ?
+                        """,
+                        (user_key, session_key),
+                    )
+                return None
+            cursor = connection.execute(
+                """
+                UPDATE pending_actions
+                SET status = 'processing', quantity = ?
+                WHERE user_key = ? AND session_key = ?
+                    AND status = 'quantity_after_choice' AND expires_at > ?
+                """,
+                (quantity, user_key, session_key, now),
+            )
+            if cursor.rowcount != 1:
+                return None
+            selected = connection.execute(
+                """
+                SELECT * FROM pending_actions
+                WHERE user_key = ? AND session_key = ?
+                """,
+                (user_key, session_key),
+            ).fetchone()
+            return self._pending_from_row(selected)
 
     def save_confirmation(
         self, user_key, session_key, search_term, product, quantity, expires_at
@@ -323,7 +368,7 @@ class StateStore:
                 return None
             return self._pending_from_row(row)
 
-    def complete_confirmation(self, user_key, session_key, succeeded):
+    def complete_addition(self, user_key, session_key, succeeded):
         status = "done" if succeeded else "failed"
         with self._lock, self._connect() as connection:
             connection.execute(

@@ -52,13 +52,14 @@ Configurez ensuite le point de terminaison de la skill vers `https://<nom-d-hote
 - Une requête Alexa déjà traitée ne peut pas être rejouée pour ajouter une seconde fois le produit. Une opération Picnic interrompue au milieu d'un échange réseau peut avoir un résultat inconnu ; dans ce cas, la réponse demande de vérifier le panier avant toute nouvelle tentative.
 - Un HTTP 2xx du service Home Assistant confirme que l'appel a été accepté ; la skill ne relit pas le contenu du panier. En cas d'erreur réseau après l'envoi, l'ajout peut donc avoir eu lieu malgré l'absence de réponse.
 - La quantité est limitée à 1–20 par ajout. Aucun intent ne confirme un panier ou ne passe une commande.
-- La recherche vocale propose au maximum trois résultats Picnic. Lorsqu'il y en a plusieurs, choisissez par leur numéro ; s'il n'y en a qu'un, la skill demande directement la quantité seulement si elle n'a pas déjà été donnée.
+- La recherche vocale propose au maximum trois résultats Picnic après le filtrage de format. « Pack de 6 » filtre sur le nombre d'unités du conditionnement sans imposer leur contenance ; `6 x 50 cl` filtre sur les deux critères. Les volumes (`ml`, `cl`, `l`) et les masses (`mg`, `g`, `kg`), y compris leurs formes françaises, sont comparés sans tenir compte de la casse et après conversion dans une unité commune. Lorsqu'il y a plusieurs résultats, choisissez par leur numéro ; dès que le choix et la quantité sont explicites, l'article exact est ajouté sans confirmation supplémentaire. S'il n'y a qu'un seul résultat, la skill demande la quantité si nécessaire, puis une confirmation avant l'ajout.
+- La quantité peut être exprimée dans la demande, par exemple « ajoute une baguette de pain » ou « ajoute un pack de lait ». Pour un résultat unique trouvé à partir de cette seule demande, la skill récapitule le produit et demande confirmation. Une quantité donnée après le choix d'un résultat parmi plusieurs suffit à déclencher l'ajout, sans étape de confirmation additionnelle.
 - Le port est lié à `127.0.0.1` par défaut. Toute publication sur une adresse réseau ou modification du proxy nécessite une décision explicite et une configuration adaptée à l'environnement.
 - L'intégration Picnic n'est ni officielle ni garantie. Elle dépend d'une API d'application mobile non officielle et peut cesser de fonctionner ou retourner des données incomplètes ; les prix et disponibilités changent.
 
 ## Tests
 
-Les tests unitaires ciblés couvrent l'ajout Home Assistant après confirmation, le refus, l'absence de résultat, les erreurs, les changements de produit, l'isolation des sessions, les doublons/rejeux et la persistance du jeton. `python-picnic-api2==2.0.4` requiert Python 3.13 ou supérieur ; utilisez cette version pour les exécuter localement :
+Les tests unitaires ciblés couvrent l'ajout après confirmation d'un résultat unique, l'ajout direct après choix et quantité, le filtrage des formats en pack, le refus, l'absence de résultat, les erreurs, les changements de produit, l'isolation des sessions, les doublons/rejeux et la persistance du jeton. `python-picnic-api2==2.0.4` requiert Python 3.13 ou supérieur ; utilisez cette version pour les exécuter localement :
 
 ```sh
 python -m pip install -r requirements-dev.txt
