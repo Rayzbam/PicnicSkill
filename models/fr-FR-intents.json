@@ -1,5 +1,6 @@
 {
   "languageModel": {
+    "invocationName": "courses Picnic",
     "intents": [
       {
         "name": "AddProductIntent",
