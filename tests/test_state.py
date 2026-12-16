@@ -69,13 +69,48 @@ def test_candidate_list_persists_and_selection_promotes_only_the_chosen_product(
 
     selected = store.select_candidate("user", "session", 2)
 
-    assert selected.status == "quantity"
+    assert selected.status == "quantity_after_choice"
     assert selected.product == products[1]
     assert selected.quantity == 2
     pending = store.get_pending("user", "session")
-    assert pending.status == "quantity"
+    assert pending.status == "quantity_after_choice"
     assert pending.product == products[1]
     assert pending.candidates == ()
+
+
+def test_selected_product_can_be_claimed_for_single_direct_add(tmp_path):
+    store = StateStore(tmp_path / "state.sqlite3")
+    products = [
+        ProductSnapshot("s1", "Lait demi-écrémé", "Marque", "6 x 50 cl", 509),
+        ProductSnapshot("s2", "Lait entier", "Autre", "1 L", 139),
+    ]
+    store.save_choices(
+        "user", "session", "lait", products, None, 9999999999
+    )
+    store.select_candidate("user", "session", 1)
+
+    pending = store.claim_selected_product("user", "session", 2)
+
+    assert pending.status == "processing"
+    assert pending.product == products[0]
+    assert pending.quantity == 2
+    assert store.claim_selected_product("user", "session", 2) is None
+
+
+def test_expired_selected_product_cannot_be_claimed_for_direct_add(tmp_path):
+    current_time = [100]
+    store = StateStore(tmp_path / "state.sqlite3", now=lambda: current_time[0])
+    products = [
+        ProductSnapshot("s1", "Lait demi-écrémé", "Marque", "6 x 50 cl", 509),
+        ProductSnapshot("s2", "Lait entier", "Autre", "1 L", 139),
+    ]
+    store.save_choices("user", "session", "lait", products, None, 101)
+    store.select_candidate("user", "session", 1)
+
+    current_time[0] = 101
+
+    assert store.claim_selected_product("user", "session", 1) is None
+    assert store.get_pending("user", "session") is None
 
 
 def test_existing_state_database_is_migrated_for_candidate_storage(tmp_path):

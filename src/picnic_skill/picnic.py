@@ -15,6 +15,7 @@ from python_picnic_api2 import (
 from python_picnic_api2.exceptions import PicnicAPIError, PicnicParseError
 
 MAX_SEARCH_RESULTS = 3
+MAX_FILTERED_SEARCH_RESULTS = 10
 
 
 class PicnicOperationError(Exception):
@@ -119,7 +120,14 @@ class PicnicGateway:
         self.client_factory = client_factory or PicnicAPI
         self._lock = threading.RLock()
 
-    def search(self, search_term: str):
+    def search(self, search_term: str, max_results=MAX_SEARCH_RESULTS):
+        if (
+            isinstance(max_results, bool)
+            or not isinstance(max_results, int)
+            or not 1 <= max_results <= MAX_FILTERED_SEARCH_RESULTS
+        ):
+            raise ValueError("Invalid Picnic search result limit")
+
         def operation(client):
             results = client.search(search_term).items
             if not results:
@@ -127,7 +135,7 @@ class PicnicGateway:
             products = []
             seen_ids = set()
             for result in results:
-                if len(products) >= MAX_SEARCH_RESULTS:
+                if len(products) >= max_results:
                     break
                 product_id = getattr(result, "id", None)
                 if not isinstance(product_id, str) or not product_id:

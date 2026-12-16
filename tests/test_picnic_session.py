@@ -97,6 +97,51 @@ def test_gateway_reads_details_for_at_most_three_search_results(tmp_path):
     assert client.article_ids == ["s-first", "s-second", "s-third"]
 
 
+def test_gateway_can_overfetch_candidates_for_format_filtering(tmp_path):
+    session_file = PicnicSessionFile(tmp_path / "picnic-session.json")
+    session_file.save(PicnicSession("auth-token", "device-id"))
+
+    class FakeSession:
+        auth_token = "auth-token"
+
+        def request(self, _method, _url, **_kwargs):
+            return None
+
+    class FakeClient:
+        session = FakeSession()
+        device_id = "device-id"
+
+        def __init__(self):
+            self.article_ids = []
+
+        def search(self, term):
+            assert term == "lait"
+            return SimpleNamespace(
+                items=[
+                    SimpleNamespace(id=f"s-{index}")
+                    for index in range(12)
+                ]
+            )
+
+        def get_article(self, product_id):
+            self.article_ids.append(product_id)
+            return SimpleNamespace(
+                id=product_id,
+                name="Lait",
+                producer="Marque",
+                unit_quantity="6 x 50 cl",
+                price=509,
+            )
+
+    client = FakeClient()
+    gateway = PicnicGateway(session_file, client_factory=lambda **_kwargs: client)
+
+    products = gateway.search("lait", max_results=10)
+
+    assert len(products) == 10
+    assert client.article_ids == [f"s-{index}" for index in range(10)]
+
+
 def test_gateway_rejects_article_if_confirmation_details_changed(tmp_path):
     session_file = PicnicSessionFile(tmp_path / "picnic-session.json")
     session_file.save(PicnicSession("auth-token", "device-id"))

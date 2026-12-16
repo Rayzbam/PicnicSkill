@@ -36,6 +36,27 @@ FOURTH_PRODUCT = ProductSnapshot(
     format="1 L",
     price_cents=199,
 )
+PACK_50CL_PRODUCT = ProductSnapshot(
+    product_id="s500",
+    name="Lait demi-écrémé",
+    brand="Pâturages",
+    format="6 x 50 cl",
+    price_cents=509,
+)
+SINGLE_1L_PRODUCT = ProductSnapshot(
+    product_id="s600",
+    name="Lait frais demi-écrémé",
+    brand="Candia",
+    format="1 L",
+    price_cents=139,
+)
+PACK_1L_PRODUCT = ProductSnapshot(
+    product_id="s700",
+    name="Lait demi-écrémé",
+    brand="Pâturages",
+    format="6 x 1 L",
+    price_cents=619,
+)
 
 
 class FakeGateway:
@@ -44,11 +65,14 @@ class FakeGateway:
         self.error = error
         self.verification_error = verification_error
         self.search_terms = []
+        self.search_limits = []
         self.article_ids = []
+        self.verified_ids = []
         self.additions = []
 
-    def search(self, term):
+    def search(self, term, max_results=3):
         self.search_terms.append(term)
+        self.search_limits.append(max_results)
         if self.error:
             raise self.error
         if self.result is None:
@@ -66,6 +90,7 @@ class FakeGateway:
         )
 
     def verify_current(self, product):
+        self.verified_ids.append(product.product_id)
         if self.verification_error:
             raise self.verification_error
         return product
@@ -189,9 +214,9 @@ def test_multiple_results_are_limited_to_three_and_selected_exactly(tmp_path):
     assert cart_adder.additions == []
 
     result = conversation.add_product("user", "session", "lait", "1")
-    assert "Voulez-vous ajouter ce produit exact" in result.text
-    assert gateway.article_ids == ["s200"]
-    conversation.confirm("user", "session")
+    assert "ajouté à votre panier" in result.text
+    assert "Voulez-vous ajouter ce produit exact" not in result.text
+    assert gateway.verified_ids == ["s200"]
     assert cart_adder.additions == [("s200", 1)]
 
 
@@ -208,13 +233,10 @@ def test_multiple_results_keep_initial_quantity_after_product_selection(tmp_path
     assert gateway.search_terms == ["lait"]
 
     result = conversation.choose_product("user", "session", "3")
-    assert "Voulez-vous ajouter ce produit exact" in result.text
-    assert "3,78 euros" in result.text
+    assert "ajouté à votre panier" in result.text
+    assert "Voulez-vous ajouter ce produit exact" not in result.text
     assert "Combien" not in result.text
-    assert gateway.article_ids == ["s300"]
-    assert cart_adder.additions == []
-
-    conversation.confirm("user", "session")
+    assert gateway.verified_ids == ["s300"]
     assert cart_adder.additions == [("s300", 2)]
 
 
@@ -226,11 +248,126 @@ def test_quantity_can_be_given_with_product_choice(tmp_path):
 
     result = conversation.choose_product("user", "session", "2", "4")
 
-    assert "Voulez-vous ajouter ce produit exact" in result.text
-    assert "6,36 euros" in result.text
-    assert gateway.article_ids == ["s200"]
-    conversation.confirm("user", "session")
+    assert "ajouté à votre panier" in result.text
+    assert "Voulez-vous ajouter ce produit exact" not in result.text
+    assert gateway.verified_ids == ["s200"]
     assert cart_adder.additions == [("s200", 4)]
+
+
+def test_quantity_answered_in_followup_choice_intent_adds_without_confirmation(
+    tmp_path,
+):
+    gateway = FakeGateway(result=[PRODUCT, SECOND_PRODUCT])
+    cart_adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
+    conversation.add_product("user", "session", "lait", None)
+    choice = conversation.choose_product("user", "session", "2")
+    assert choice.elicit_slot == "quantity"
+
+    result = conversation.choose_product("user", "session", "2", "3")
+
+    assert "ajouté à votre panier" in result.text
+    assert "Voulez-vous ajouter ce produit exact" not in result.text
+    assert gateway.verified_ids == ["s200"]
+    assert cart_adder.additions == [("s200", 3)]
+
+
+def test_single_utterance_quantity_for_unique_result_still_requires_confirmation(
+    tmp_path,
+):
+    gateway = FakeGateway()
+    cart_adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
+
+    result = conversation.add_product(
+        "user", "session", "une baguette de pain", None
+    )
+
+    assert gateway.search_terms == ["baguette de pain"]
+    assert "Pour 1 unité" in result.text
+    assert "Voulez-vous ajouter ce produit exact" in result.text
+    assert cart_adder.additions == []
+
+
+def test_pack_search_excludes_single_product_formats_and_keeps_choice_short(
+    tmp_path,
+):
+    gateway = FakeGateway(
+        result=[PACK_50CL_PRODUCT, SINGLE_1L_PRODUCT, PACK_1L_PRODUCT]
+    )
+    cart_adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
+
+    result = conversation.add_product("user", "session", "un pack de lait", None)
+
+    assert gateway.search_terms == ["lait"]
+    assert gateway.search_limits == [10]
+    assert "Option 1. Lait demi-écrémé" in result.text
+    assert "Option 2. Lait demi-écrémé" in result.text
+    assert "Candia" not in result.text
+    assert result.elicit_slot == "choice"
+
+    result = conversation.choose_product("user", "session", "1")
+
+    assert "ajouté à votre panier" in result.text
+    assert "Voulez-vous ajouter ce produit exact" not in result.text
+    assert gateway.verified_ids == ["s500"]
+    assert cart_adder.additions == [("s500", 1)]
+
+
+def test_pack_volume_filter_auto_selects_the_only_matching_pack(tmp_path):
+    gateway = FakeGateway(
+        result=[PACK_50CL_PRODUCT, SINGLE_1L_PRODUCT, PACK_1L_PRODUCT]
+    )
+    cart_adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
+
+    result = conversation.add_product(
+        "user", "session", "un pack de lait 50cl", None
+    )
+
+    assert gateway.search_terms == ["lait"]
+    assert "format 6 x 50 cl" in result.text
+    assert "Candia" not in result.text
+    assert result.elicit_slot is None
+    assert "Voulez-vous ajouter ce produit exact" in result.text
+    assert cart_adder.additions == []
+    conversation.confirm("user", "session")
+    assert cart_adder.additions == [("s500", 1)]
+
+
+def test_spoken_pack_count_and_capacity_match_the_requested_format(tmp_path):
+    smaller_pack = ProductSnapshot(
+        product_id="s800",
+        name="Lait demi-écrémé",
+        brand="Pâturages",
+        format="3 x 50 cl",
+        price_cents=259,
+    )
+    gateway = FakeGateway(
+        result=[PACK_50CL_PRODUCT, smaller_pack, PACK_1L_PRODUCT]
+    )
+    cart_adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
+
+    result = conversation.add_product("user", "session", "lait 6x50cl", None)
+
+    assert gateway.search_terms == ["lait"]
+    assert "format 6 x 50 cl" in result.text
+    assert "format 3 x 50 cl" not in result.text
+    assert result.elicit_slot == "quantity"
+
+
+def test_requested_pack_format_with_no_match_adds_nothing(tmp_path):
+    gateway = FakeGateway(result=[SINGLE_1L_PRODUCT])
+    cart_adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
+
+    result = conversation.add_product("user", "session", "un pack de lait", None)
+
+    assert "aucun produit" in result.text
+    assert "format demandé" in result.text
+    assert cart_adder.additions == []
 
 
 def test_product_selection_is_bound_to_the_original_session(tmp_path):

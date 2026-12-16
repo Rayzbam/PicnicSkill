@@ -202,9 +202,10 @@ class HelpHandler(AbstractRequestHandler):
         self.conversation.cancel(user_id, session_id)
         return (
             handler_input.response_builder.speak(
-                "Demandez un produit, choisissez un résultat s'il y en a plusieurs, "
-                "indiquez la quantité si nécessaire, puis dites oui pour confirmer "
-                "son ajout au panier ou non pour annuler."
+                "Demandez un produit. S'il y a plusieurs résultats, choisissez "
+                "un numéro et indiquez la quantité ; après ces deux choix, "
+                "j'ajoute l'article directement. Pour un résultat unique, "
+                "je vous demande confirmation avant l'ajout."
             )
             .set_should_end_session(False)
             .response
