@@ -1,0 +1,36 @@
+import json
+from pathlib import Path
+
+
+def test_interaction_model_supports_manual_slot_elicitation():
+    model_path = Path(__file__).parents[1] / "models" / "fr-FR-intents.json"
+    model = json.loads(model_path.read_text(encoding="utf-8"))
+    language_intents = {
+        intent["name"]: intent
+        for intent in model["languageModel"]["intents"]
+    }
+    dialog_intents = {
+        intent["name"]: intent
+        for intent in model["dialog"]["intents"]
+    }
+
+    choice_slot = next(
+        slot
+        for slot in language_intents["ChoisirProduitIntent"]["slots"]
+        if slot["name"] == "choice"
+    )
+    assert "{choice}" in choice_slot["samples"]
+    assert model["dialog"]["delegationStrategy"] == "SKILL_RESPONSE"
+
+    for intent_name, expected_slots in {
+        "AjouterProduit": {"product", "quantity"},
+        "ChoisirProduitIntent": {"choice", "quantity"},
+    }.items():
+        configured_slots = {
+            slot["name"]: slot
+            for slot in dialog_intents[intent_name]["slots"]
+        }
+        assert set(configured_slots) == expected_slots
+        assert all(
+            slot["elicitationRequired"] for slot in configured_slots.values()
+        )

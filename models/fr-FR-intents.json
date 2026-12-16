@@ -6,11 +6,17 @@
         "slots": [
           {
             "name": "product",
-            "type": "AMAZON.SearchQuery"
+            "type": "AMAZON.SearchQuery",
+            "samples": [
+              "{product}"
+            ]
           },
           {
             "name": "quantity",
-            "type": "AMAZON.NUMBER"
+            "type": "AMAZON.NUMBER",
+            "samples": [
+              "{quantity}"
+            ]
           }
         ],
         "samples": [
@@ -24,11 +30,17 @@
         "slots": [
           {
             "name": "choice",
-            "type": "AMAZON.NUMBER"
+            "type": "AMAZON.NUMBER",
+            "samples": [
+              "{choice}"
+            ]
           },
           {
             "name": "quantity",
-            "type": "AMAZON.NUMBER"
+            "type": "AMAZON.NUMBER",
+            "samples": [
+              "{quantity}"
+            ]
           }
         ],
         "samples": [
@@ -68,6 +80,49 @@
         "name": "AMAZON.FallbackIntent",
         "slots": [],
         "samples": []
+      }
+    ]
+  },
+  "dialog": {
+    "delegationStrategy": "SKILL_RESPONSE",
+    "intents": [
+      {
+        "name": "AjouterProduit",
+        "delegationStrategy": "SKILL_RESPONSE",
+        "confirmationRequired": false,
+        "slots": [
+          {
+            "name": "product",
+            "type": "AMAZON.SearchQuery",
+            "elicitationRequired": true,
+            "confirmationRequired": false
+          },
+          {
+            "name": "quantity",
+            "type": "AMAZON.NUMBER",
+            "elicitationRequired": true,
+            "confirmationRequired": false
+          }
+        ]
+      },
+      {
+        "name": "ChoisirProduitIntent",
+        "delegationStrategy": "SKILL_RESPONSE",
+        "confirmationRequired": false,
+        "slots": [
+          {
+            "name": "choice",
+            "type": "AMAZON.NUMBER",
+            "elicitationRequired": true,
+            "confirmationRequired": false
+          },
+          {
+            "name": "quantity",
+            "type": "AMAZON.NUMBER",
+            "elicitationRequired": true,
+            "confirmationRequired": false
+          }
+        ]
       }
     ]
   }
