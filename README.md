@@ -38,6 +38,16 @@ Saisissez l'adresse e-mail, le mot de passe et le code reçu par SMS aux invites
 
 La persistance et le renouvellement du jeton n'ont pas été vérifiés en conditions réelles dans cette livraison. Si le jeton expire ou est révoqué, le service échoue sans ajouter de produit ; relancez la configuration interactive pour refaire la connexion et la vérification SMS. Aucun mot de passe n'est stocké pour une reconnexion automatique.
 
+## Diagnostic temporaire des résultats Picnic
+
+Ce diagnostic est désactivé par défaut. Il permet de comparer les trois premières vignettes de recherche et les détails d'article effectivement récupérés, sans appel Picnic supplémentaire. Il n'ajoute pas de produit, mais la skill conserve son comportement habituel : arrêtez la conversation avant de confirmer ou de choisir une quantité si vous ne souhaitez rien ajouter.
+
+1. Une fois cette version du code déployée, dans Dockge, ajoutez temporairement `PICNIC_LOG_SEARCH_RESULTS: "1"` sous `environment` du service `picnic-skill`, puis recréez le service pour appliquer le changement.
+2. Lancez une recherche Alexa, par exemple pour un produit que l'interface indique comme déjà commandé. Dans les logs du service dans Dockge, recherchez `PICNIC_SEARCH_DIAGNOSTIC`. Chaque entrée `search` contient les champs disponibles et la vignette brute ; l'entrée `article` de même `result_index`, si l'article a été récupéré, contient les détails correspondants.
+3. Retirez la variable et recréez le service pour arrêter le diagnostic. Les logs déjà écrits peuvent subsister selon la configuration Docker : consultez-les et gérez leur conservation sur la VM.
+
+Les données brutes peuvent contenir des informations personnelles, notamment sur les achats, ou des identifiants. Examinez et masquez les informations sensibles avant tout partage ; ne transmettez jamais de mot de passe, jeton, cookie ou fichier de session. L'absence d'indicateur dans ces trois vignettes ne prouve pas qu'il est absent d'autres réponses Picnic.
+
 ## Configuration Alexa
 
 Le fichier `models/fr-FR-intents.json` contient le modèle d'interaction complet au format JSON de la console Alexa Developer pour `fr-FR`, avec le nom d'invocation `courses picnic`, les intents, les slots, le dialogue et les prompts d'élicitation. Chaque slot marqué `elicitationRequired` doit référencer un prompt non vide déclaré dans `prompts`, sinon Alexa refuse de construire le modèle. Dans la console Alexa Developer, remplace le modèle `fr-FR` par ce JSON si tu n'y as pas d'autres intents ou réglages à conserver ; sinon, fusionne les entrées nécessaires et garde une copie de sauvegarde.
