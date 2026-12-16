@@ -58,7 +58,7 @@ def test_alexa_endpoint_serializes_and_logs_request_metadata(
                     "request": {
                         "type": "IntentRequest",
                         "intent": {
-                            "name": "ChoisirProduitIntent",
+                            "name": "ChooseProductIntent",
                             "slots": {
                                 "choice": {"value": "selection-secret"},
                             },
@@ -73,7 +73,7 @@ def test_alexa_endpoint_serializes_and_logs_request_metadata(
     assert choice_response.status_code == 200
     assert choice_response.json == response_body
     assert (
-        "Alexa request: type=IntentRequest intent=ChoisirProduitIntent "
+        "Alexa request: type=IntentRequest intent=ChooseProductIntent "
         "choice_filled=True"
     ) in caplog.text
     assert "selection-secret" not in caplog.text
@@ -91,7 +91,7 @@ def test_unexpected_alexa_error_returns_a_spoken_fallback(
         "request": {
             "type": "IntentRequest",
             "intent": {
-                "name": "ChoisirProduitIntent",
+                "name": "ChooseProductIntent",
                 "slots": {"choice": {"value": "1"}},
             },
         }
@@ -108,7 +108,7 @@ def test_unexpected_alexa_error_returns_a_spoken_fallback(
     }
     assert response.json["response"]["shouldEndSession"] is False
     assert "error_type=RuntimeError" in caplog.text
-    assert "intent=ChoisirProduitIntent" in caplog.text
+    assert "intent=ChooseProductIntent" in caplog.text
     assert "do not log exception details" not in caplog.text
 
 
