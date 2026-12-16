@@ -51,7 +51,7 @@ class FakeResponseBuilder:
 
 def test_elicitation_clears_an_invalid_quantity_slot():
     intent = Intent(
-        name="AjouterProduit",
+        name="AddProductIntent",
         slots={
             "product": Slot(name="product", value="lait"),
             "quantity": Slot(name="quantity", value="21"),
@@ -77,7 +77,7 @@ def test_elicitation_clears_an_invalid_quantity_slot():
 
 
 def test_elicitation_adds_a_missing_slot_to_updated_intent():
-    intent = Intent(name="AjouterProduit", slots={})
+    intent = Intent(name="AddProductIntent", slots={})
     builder = FakeResponseBuilder()
 
     _response(
@@ -106,7 +106,7 @@ def test_add_product_elicits_choice_on_choice_intent():
     request = SimpleNamespace(
         type="IntentRequest",
         intent=Intent(
-            name="AjouterProduit",
+            name="AddProductIntent",
             slots={
                 "product": Slot(name="product", value="lait"),
                 "quantity": Slot(name="quantity", value="2"),
@@ -127,7 +127,7 @@ def test_add_product_elicits_choice_on_choice_intent():
 
     assert response is builder.response
     assert builder.directive.slot_to_elicit == "choice"
-    assert builder.directive.updated_intent.name == "ChoisirProduitIntent"
+    assert builder.directive.updated_intent.name == "ChooseProductIntent"
     assert builder.directive.updated_intent.slots["choice"].value is None
     assert builder.directive.updated_intent.slots["quantity"].value == "2"
 
@@ -144,7 +144,7 @@ def test_choose_product_handler_passes_choice_and_quantity_slots():
     conversation = FakeConversation()
     handler = ChooseProductHandler(conversation)
     intent = Intent(
-        name="ChoisirProduitIntent",
+        name="ChooseProductIntent",
         slots={
             "choice": Slot(name="choice", value="2"),
             "quantity": Slot(name="quantity", value="4"),
@@ -200,7 +200,7 @@ def test_launch_request_dispatches_with_ask_sdk_model_object():
 def test_add_product_handler_handles_intent_request_model_object():
     intent_request = IntentRequest(
         locale="fr-FR",
-        intent=Intent(name="AjouterProduit", slots={}),
+        intent=Intent(name="AddProductIntent", slots={}),
     )
     handler_input = SimpleNamespace(
         request_envelope=SimpleNamespace(request=intent_request)

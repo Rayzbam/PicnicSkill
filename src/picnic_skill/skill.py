@@ -69,7 +69,7 @@ class AddProductHandler(AbstractRequestHandler):
     def can_handle(self, handler_input):
         return (
             _request_type(handler_input) == "IntentRequest"
-            and _intent_name(handler_input) == "AjouterProduit"
+            and _intent_name(handler_input) == "AddProductIntent"
         )
 
     def handle(self, handler_input):
@@ -86,7 +86,7 @@ class AddProductHandler(AbstractRequestHandler):
         response_intent = request.intent
         if result.elicit_slot == "choice":
             response_intent = Intent(
-                name="ChoisirProduitIntent",
+                name="ChooseProductIntent",
                 slots={
                     "choice": Slot(name="choice"),
                     "quantity": deepcopy(quantity_slot)
@@ -104,7 +104,7 @@ class ChooseProductHandler(AbstractRequestHandler):
     def can_handle(self, handler_input):
         return (
             _request_type(handler_input) == "IntentRequest"
-            and _intent_name(handler_input) == "ChoisirProduitIntent"
+            and _intent_name(handler_input) == "ChooseProductIntent"
         )
 
     def handle(self, handler_input):
