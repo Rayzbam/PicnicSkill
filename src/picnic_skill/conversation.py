@@ -14,7 +14,7 @@ from picnic_skill.picnic import (
     ProductSnapshot,
 )
 from picnic_skill.home_assistant import HomeAssistantServiceError
-from picnic_skill.locale_numbers import get_locale_number_parser
+from picnic_skill.locale_parsing import get_locale_parser
 from picnic_skill.state import PendingAction, StateStore
 
 _PACK_WORD = re.compile(r"\bpacks?\b", re.IGNORECASE)
@@ -122,8 +122,8 @@ class PicnicConversation:
     def add_product(
         self, user_id, session_id, search_term, quantity_value, locale=None
     ):
-        number_parser = get_locale_number_parser(locale)
-        patterns = _build_product_request_patterns(number_parser)
+        locale_parser = get_locale_parser(locale)
+        patterns = _build_product_request_patterns(locale_parser)
         scope = self._scope(user_id, session_id)
         if scope is None:
             return ConversationResponse(
@@ -136,8 +136,9 @@ class PicnicConversation:
             return ConversationResponse(
                 "La recherche est trop longue. Rien n'a été ajouté."
             )
+        term = locale_parser.normalize_product_query(term)
         term, phrase_quantity, format_preference = self._extract_product_request(
-            term, number_parser, patterns
+            term, locale_parser, patterns
         )
         if quantity_value is None:
             quantity_value = phrase_quantity
@@ -188,7 +189,7 @@ class PicnicConversation:
                 product
                 for product in products
                 if self._matches_product_format(
-                    product.format, format_preference, number_parser, patterns
+                    product.format, format_preference, locale_parser, patterns
                 )
             ][:MAX_SEARCH_RESULTS]
             if not products:
@@ -419,34 +420,34 @@ class PicnicConversation:
         return quantity
 
     @staticmethod
-    def _extract_explicit_quantity(search_term, patterns, number_parser):
+    def _extract_explicit_quantity(search_term, patterns, locale_parser):
         match = patterns.quantity_prefix.fullmatch(search_term)
         if match is None:
             return search_term, None
         quantity = match.group("quantity").casefold()
         return (
             match.group("product").strip(),
-            number_parser.normalize_quantity(quantity),
+            locale_parser.normalize_quantity(quantity),
         )
 
     @classmethod
-    def _extract_product_request(cls, search_term, number_parser, patterns):
+    def _extract_product_request(cls, search_term, locale_parser, patterns):
         quantity = None
         match = patterns.pack_quantity_prefix.fullmatch(search_term)
         pack_requested = match is not None
         if match is not None:
-            quantity = number_parser.normalize_quantity(
+            quantity = locale_parser.normalize_quantity(
                 match.group("quantity").casefold()
             )
             term = match.group("product")
         else:
             term, quantity = cls._extract_explicit_quantity(
-                search_term, patterns, number_parser
+                search_term, patterns, locale_parser
             )
 
         count_match = patterns.pack_count_query.search(term)
         requested_pack_count = (
-            cls._parse_count(count_match.group("count"), number_parser)
+            cls._parse_count(count_match.group("count"), locale_parser)
             if count_match
             else None
         )
@@ -456,12 +457,12 @@ class PicnicConversation:
             count_match = patterns.pack_count_prefix_query.fullmatch(term)
             if count_match is not None:
                 requested_pack_count = cls._parse_count(
-                    count_match.group("count"), number_parser
+                    count_match.group("count"), locale_parser
                 )
                 term = count_match.group("product")
             elif term.strip().isdecimal():
                 requested_pack_count = cls._parse_count(
-                    term.strip(), number_parser
+                    term.strip(), locale_parser
                 )
                 term = ""
 
@@ -469,11 +470,11 @@ class PicnicConversation:
         pack_count = requested_pack_count
         if pack_size is not None:
             pack_count = cls._parse_count(
-                pack_size.group("count"), number_parser
+                pack_size.group("count"), locale_parser
             )
         measure_match = pack_size or patterns.measure_query.search(term)
         measure = (
-            number_parser.to_base_measure(
+            locale_parser.to_base_measure(
                 measure_match.group("amount"), measure_match.group("unit")
             )
             if measure_match
@@ -500,7 +501,7 @@ class PicnicConversation:
         if quantity is None:
             match = patterns.item_quantity_prefix.fullmatch(term)
             if match is not None:
-                quantity = number_parser.normalize_quantity(
+                quantity = locale_parser.normalize_quantity(
                     match.group("quantity").casefold()
                 )
                 term = match.group("product").strip()
@@ -520,7 +521,7 @@ class PicnicConversation:
 
     @classmethod
     def _matches_product_format(
-        cls, product_format, preference, number_parser, patterns
+        cls, product_format, preference, locale_parser, patterns
     ):
         if not isinstance(product_format, str):
             return False
@@ -528,11 +529,11 @@ class PicnicConversation:
         if match is None:
             return False
         pack_count = (
-            cls._parse_count(match.group("count"), number_parser)
+            cls._parse_count(match.group("count"), locale_parser)
             if match.group("count")
             else None
         )
-        measure = number_parser.to_base_measure(
+        measure = locale_parser.to_base_measure(
             match.group("amount"), match.group("unit")
         )
         if measure is None:
@@ -546,9 +547,9 @@ class PicnicConversation:
         return True
 
     @staticmethod
-    def _parse_count(value, number_parser):
+    def _parse_count(value, locale_parser):
         try:
-            normalized = number_parser.normalize_quantity(value)
+            normalized = locale_parser.normalize_quantity(value)
             return int(normalized)
         except (TypeError, ValueError):
             return None

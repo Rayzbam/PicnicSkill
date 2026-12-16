@@ -417,6 +417,25 @@ def test_spoken_pack_count_and_measure_filter_results(tmp_path):
     assert cart_adder.additions == []
 
 
+def test_full_add_product_utterance_cleans_skill_command_before_search(tmp_path):
+    gateway = FakeGateway(result=[PACK_50CL_PRODUCT])
+    cart_adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=cart_adder)
+
+    result = conversation.add_product(
+        "user",
+        "session",
+        "ajoute un pack de six bouteilles de lait cinquante cl",
+        None,
+        "fr-FR",
+    )
+
+    assert gateway.search_terms == ["lait"]
+    assert "format 6 x 50 cl" in result.text
+    assert "Voulez-vous ajouter ce produit exact" in result.text
+    assert cart_adder.additions == []
+
+
 @pytest.mark.parametrize(
     ("spoken_measure", "numeric_measure"),
     [

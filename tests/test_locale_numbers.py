@@ -1,16 +1,16 @@
 from decimal import Decimal
 
-from picnic_skill.locale_numbers import (
-    FrenchLocaleNumberParser,
-    LocaleNumberParser,
-    get_locale_number_parser,
+from picnic_skill.locale_parsing import (
+    FrenchLocaleParser,
+    LocaleParser,
+    get_locale_parser,
 )
 
 
 def test_fr_fr_selects_french_number_parser():
-    parser = get_locale_number_parser("fr-FR")
+    parser = get_locale_parser("fr-FR")
 
-    assert isinstance(parser, FrenchLocaleNumberParser)
+    assert isinstance(parser, FrenchLocaleParser)
     assert parser.normalize_quantity("six") == "6"
     assert parser.to_base_measure("huit cents", "cl") == (
         "volume",
@@ -23,13 +23,29 @@ def test_fr_fr_selects_french_number_parser():
 
 
 def test_other_locales_use_numeric_parser_without_french_word_conversions():
-    parser = get_locale_number_parser("en-US")
+    parser = get_locale_parser("en-US")
 
-    assert type(parser) is LocaleNumberParser
+    assert type(parser) is LocaleParser
     assert parser.normalize_quantity("six") == "six"
     assert parser.to_base_measure("fifty", "cl") is None
     assert parser.to_base_measure("50", "cl") == ("volume", Decimal("500"))
 
 
 def test_missing_locale_keeps_fr_fr_default_for_existing_callers():
-    assert isinstance(get_locale_number_parser(None), FrenchLocaleNumberParser)
+    assert isinstance(get_locale_parser(None), FrenchLocaleParser)
+
+
+def test_french_parser_removes_skill_command_prefix_and_suffix():
+    parser = get_locale_parser("fr-FR")
+
+    assert parser.normalize_product_query(
+        "Ajoute moi un pack de six bouteilles de lait cinquante cl aux courses"
+    ) == "un pack de six bouteilles de lait cinquante cl"
+
+
+def test_other_locale_parser_does_not_remove_french_command_words():
+    parser = get_locale_parser("en-US")
+
+    assert parser.normalize_product_query("ajoute un pack de lait") == (
+        "ajoute un pack de lait"
+    )
