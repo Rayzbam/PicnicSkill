@@ -82,7 +82,13 @@ def create_app(settings=None, gateway=None, state_store=None):
                 http_request_headers=request.headers,
                 http_request_body=body,
             )
-            return Response(response_body, mimetype="application/json")
+            request_payload = decoded.get("request")
+            if (
+                isinstance(request_payload, dict)
+                and request_payload.get("type") == "LaunchRequest"
+            ):
+                app.logger.warning("Alexa LaunchResponse: %s", response_body)
+            return Response(json.dumps(response_body), mimetype="application/json")
         except UnicodeDecodeError:
             return jsonify({"error": "invalid_request"}), 400
         except VerificationException:
