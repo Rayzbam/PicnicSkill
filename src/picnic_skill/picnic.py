@@ -183,17 +183,54 @@ class PicnicGateway:
                 if len(products) >= max_results:
                     break
                 product_id = getattr(result, "id", None)
-                if not isinstance(product_id, str) or not product_id:
+                if (
+                    not isinstance(product_id, str)
+                    or not product_id
+                    or product_id != product_id.strip()
+                ):
+                    _LOGGER.warning("Picnic search result has no valid identifier")
                     continue
                 if product_id in seen_ids:
                     continue
                 seen_ids.add(product_id)
-                try:
-                    product = self._read_article(
-                        client, product_id, diagnostic_index
+                name = getattr(result, "name", None)
+                format_value = getattr(result, "unit_quantity", None)
+                price = getattr(result, "display_price", None)
+                price_ranges = getattr(result, "price_ranges", None)
+                if (
+                    isinstance(name, str)
+                    and name.strip()
+                    and isinstance(format_value, str)
+                    and format_value.strip()
+                    and isinstance(price, int)
+                    and not isinstance(price, bool)
+                    and price >= 0
+                    and not price_ranges
+                ):
+                    product = ProductSnapshot(
+                        product_id=product_id,
+                        name=name.strip(),
+                        brand=None,
+                        format=format_value.strip(),
+                        price_cents=price,
                     )
-                except PicnicProductUnavailable:
-                    continue
+                else:
+                    try:
+                        product = self._read_article(
+                            client, product_id, diagnostic_index
+                        )
+                    except PicnicProductUnavailable:
+                        _LOGGER.warning("Picnic search result could not be verified")
+                        continue
+                    if (
+                        price_ranges
+                        or product.price_cents is None
+                        or product.format is None
+                    ):
+                        _LOGGER.warning(
+                            "Picnic search result has an ambiguous price or format"
+                        )
+                        continue
                 products.append(product)
             return products
 
@@ -210,7 +247,9 @@ class PicnicGateway:
         def operation(client):
             current = self._read_article(client, expected.product_id)
             if (
-                current.price_cents != expected.price_cents
+                expected.price_cents is None
+                or expected.format is None
+                or current.price_cents != expected.price_cents
                 or current.format != expected.format
             ):
                 raise PicnicProductChanged()
@@ -270,6 +309,8 @@ class PicnicGateway:
                 },
             )
         if article is None or getattr(article, "id", None) != product_id:
+            raise PicnicProductUnavailable()
+        if getattr(article, "bundle_variant_ids", None):
             raise PicnicProductUnavailable()
         name = getattr(article, "name", None)
         if not isinstance(name, str) or not name.strip():
