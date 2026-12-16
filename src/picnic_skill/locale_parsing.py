@@ -10,12 +10,22 @@ _BASE_UNIT_DEFINITIONS = {
     "g": ("mass", Decimal("1000")),
     "kg": ("mass", Decimal("1000000")),
 }
+_BASE_CANONICAL_UNITS = {unit: unit for unit in _BASE_UNIT_DEFINITIONS}
+
+_FRENCH_ADD_PRODUCT_PREFIX = re.compile(
+    r"^\s*(?:ajoute(?:r)?(?:\s+moi)?|je veux)\s+", re.IGNORECASE
+)
+_FRENCH_ADD_PRODUCT_SUFFIX = re.compile(
+    r"\s+(?:aux courses|à la liste de courses?(?:\s+picnic)?)\s*$",
+    re.IGNORECASE,
+)
 
 
-class LocaleNumberParser:
+class LocaleParser:
     quantity_words = {}
     measure_words = {}
     unit_definitions = _BASE_UNIT_DEFINITIONS
+    canonical_units = _BASE_CANONICAL_UNITS
 
     @property
     def quantity_token_pattern(self):
@@ -53,8 +63,16 @@ class LocaleNumberParser:
             return value
         return self.quantity_words.get(value.casefold(), value)
 
+    def normalize_product_query(self, value):
+        return value
+
     def normalize_measure_number(self, amount):
         return amount
+
+    def format_measure_for_search(self, amount, unit):
+        normalized_amount = self.normalize_measure_number(amount).replace(",", ".")
+        normalized_unit = self.canonical_units.get(unit.casefold(), unit.casefold())
+        return f"{normalized_amount}{normalized_unit}"
 
     def to_base_measure(self, amount, unit):
         if not isinstance(amount, str) or len(amount) > 24:
@@ -71,7 +89,7 @@ class LocaleNumberParser:
         return dimension, value * multiplier
 
 
-class FrenchLocaleNumberParser(LocaleNumberParser):
+class FrenchLocaleParser(LocaleParser):
     quantity_words = {
         "un": "1",
         "une": "1",
@@ -136,6 +154,21 @@ class FrenchLocaleNumberParser(LocaleNumberParser):
         "kilogramme": ("mass", Decimal("1000000")),
         "kilogrammes": ("mass", Decimal("1000000")),
     }
+    canonical_units = {
+        **_BASE_CANONICAL_UNITS,
+        "millilitre": "ml",
+        "millilitres": "ml",
+        "centilitre": "cl",
+        "centilitres": "cl",
+        "litre": "l",
+        "litres": "l",
+        "milligramme": "mg",
+        "milligrammes": "mg",
+        "gramme": "g",
+        "grammes": "g",
+        "kilogramme": "kg",
+        "kilogrammes": "kg",
+    }
 
     def normalize_measure_number(self, amount):
         normalized_amount = " ".join(amount.casefold().replace("-", " ").split())
@@ -143,13 +176,17 @@ class FrenchLocaleNumberParser(LocaleNumberParser):
             normalized_amount, self.measure_words.get(amount.casefold(), amount)
         )
 
+    def normalize_product_query(self, value):
+        value = _FRENCH_ADD_PRODUCT_SUFFIX.sub("", value)
+        return _FRENCH_ADD_PRODUCT_PREFIX.sub("", value).strip()
 
-def get_locale_number_parser(locale):
+
+def get_locale_parser(locale):
     normalized_locale = (
         locale.casefold().replace("_", "-")
         if isinstance(locale, str)
         else "fr-fr"
     )
     if normalized_locale == "fr-fr":
-        return FrenchLocaleNumberParser()
-    return LocaleNumberParser()
+        return FrenchLocaleParser()
+    return LocaleParser()
