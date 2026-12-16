@@ -299,23 +299,11 @@ class PicnicConversation:
                     "Rien n'a été ajouté."
                 )
             return self._add_claimed_product(user_key, session_key, selected)
-        try:
-            current = self.gateway.get_article(pending.product.product_id)
-        except PicnicOperationError:
-            self.state_store.discard_pending(user_key, session_key)
-            return ConversationResponse(
-                "Je n'ai pas pu vérifier à nouveau ce produit. Rien n'a été ajouté."
-            )
-        if current is None or current.product_id != pending.product.product_id:
-            self.state_store.discard_pending(user_key, session_key)
-            return ConversationResponse(
-                "Ce produit n'est plus disponible. Rien n'a été ajouté."
-            )
         if not self.state_store.save_confirmation(
             user_key,
             session_key,
             pending.search_term,
-            current,
+            pending.product,
             quantity,
             int(self.now()) + self.pending_lifetime_seconds,
         ):
@@ -323,7 +311,7 @@ class PicnicConversation:
                 "La demande a expiré. Recommencez la recherche. Rien n'a été ajouté."
             )
         return ConversationResponse(
-            self._confirmation_prompt(current, quantity),
+            self._confirmation_prompt(pending.product, quantity),
             should_end_session=False,
         )
 

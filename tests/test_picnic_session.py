@@ -4,6 +4,9 @@ import os
 from types import SimpleNamespace
 
 import pytest
+from python_picnic_api2.models.search import SearchResultItem
+
+from picnic_skill.conversation import PicnicConversation
 from picnic_skill.picnic import (
     PicnicGateway,
     PicnicProductChanged,
@@ -12,6 +15,7 @@ from picnic_skill.picnic import (
     PicnicSessionFile,
     ProductSnapshot,
 )
+from picnic_skill.state import StateStore
 
 
 def test_session_file_round_trips_and_restricts_permissions(tmp_path):
@@ -164,19 +168,207 @@ def test_search_diagnostics_are_opt_in_and_limited_to_first_three_results(
         assert diagnostics == []
         return
 
-    assert len(diagnostics) == 6
+    assert len(diagnostics) == 3
     assert [entry["source"] for entry in diagnostics] == [
         "search",
-        "article",
         "search",
-        "article",
         "search",
-        "article",
     ]
-    assert [entry["result_index"] for entry in diagnostics] == [1, 1, 2, 2, 3, 3]
+    assert [entry["result_index"] for entry in diagnostics] == [1, 2, 3]
     assert all("s-3" not in json.dumps(entry) for entry in diagnostics)
     assert diagnostics[0]["data"]["raw"] == {"search_result": 0}
-    assert "raw" not in diagnostics[1]["data"]
+
+
+@pytest.fixture
+def search_gateway(tmp_path):
+    session_file = PicnicSessionFile(tmp_path / "picnic-session.json")
+    session_file.save(PicnicSession("auth-token", "device-id"))
+
+    class FakeSession:
+        auth_token = "auth-token"
+
+        def request(self, _method, _url, **_kwargs):
+            return None
+
+    class FakeClient:
+        session = FakeSession()
+        device_id = "device-id"
+
+        def __init__(self):
+            self.results = []
+            self.article = None
+            self.article_ids = []
+
+        def search(self, _term):
+            return SimpleNamespace(items=self.results)
+
+        def get_article(self, product_id):
+            self.article_ids.append(product_id)
+            return self.article
+
+    client = FakeClient()
+    gateway = PicnicGateway(session_file, client_factory=lambda **_kwargs: client)
+    return gateway, client
+
+
+def test_complete_search_result_needs_no_article_call(search_gateway):
+    gateway, client = search_gateway
+    client.results = [
+        SearchResultItem(
+            id="s1159235",
+            name="Pâturages lait demi-écrémé",
+            display_price=479,
+            unit_quantity="6 x 50 cl",
+            price_ranges=None,
+        )
+    ]
+
+    assert gateway.search("lait 50cl") == [
+        ProductSnapshot(
+            "s1159235", "Pâturages lait demi-écrémé", None, "6 x 50 cl", 479
+        )
+    ]
+    assert client.article_ids == []
+
+
+def test_selected_search_result_is_revalidated_before_addition(search_gateway):
+    gateway, client = search_gateway
+    client.results = [
+        SearchResultItem(
+            id="s1", name="Marque lait", display_price=139, unit_quantity="1 L"
+        )
+    ]
+    client.article = SimpleNamespace(
+        id="s1", name="Marque Lait", producer="Marque", unit_quantity="1 L", price=149
+    )
+    product = gateway.search("lait")[0]
+    assert client.article_ids == []
+
+    with pytest.raises(PicnicProductChanged):
+        gateway.verify_current(product)
+
+    assert client.article_ids == ["s1"]
+
+
+@pytest.mark.parametrize("current_price", [139, 149])
+def test_search_result_is_rechecked_before_confirmed_addition(
+    tmp_path, search_gateway, current_price
+):
+    gateway, client = search_gateway
+    client.results = [
+        SearchResultItem(
+            id="s1", name="Marque lait", display_price=139, unit_quantity="1 L"
+        )
+    ]
+    client.article = SimpleNamespace(
+        id="s1", name="Marque Lait", producer="Marque",
+        unit_quantity="1 L", price=current_price,
+    )
+    additions = []
+    cart_adder = SimpleNamespace(
+        add_product=lambda product_id, quantity: additions.append((product_id, quantity))
+    )
+    conversation = PicnicConversation(
+        gateway, cart_adder, StateStore(tmp_path / "state.sqlite3"),
+        b"test HMAC key with enough bytes for SHA-256",
+    )
+
+    result = conversation.add_product("user", "session", "lait", "1")
+    assert "Voulez-vous ajouter ce produit exact" in result.text
+    assert client.article_ids == []
+    assert additions == []
+
+    result = conversation.confirm("user", "session")
+    assert client.article_ids == ["s1"]
+    if current_price == 139:
+        assert additions == [("s1", 1)]
+    else:
+        assert additions == []
+        assert "prix a changé" in result.text
+
+
+@pytest.mark.parametrize(
+    ("format_value", "price"),
+    [(None, 139), ("1 L", None)],
+)
+def test_missing_previous_price_or_format_cannot_be_revalidated(
+    search_gateway, format_value, price
+):
+    gateway, client = search_gateway
+    client.article = SimpleNamespace(
+        id="s1", name="Lait", unit_quantity=format_value, price=price
+    )
+
+    with pytest.raises(PicnicProductChanged):
+        gateway.verify_current(ProductSnapshot("s1", "Lait", None, format_value, price))
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("name", None),
+        ("name", ""),
+        ("unit_quantity", None),
+        ("unit_quantity", ""),
+        ("display_price", None),
+        ("display_price", True),
+        ("display_price", -1),
+    ],
+)
+def test_incomplete_search_result_uses_article_fallback(search_gateway, field, value):
+    gateway, client = search_gateway
+    result = SimpleNamespace(
+        id="s1", name="Lait", display_price=139, unit_quantity="1 L",
+        price_ranges=None,
+    )
+    setattr(result, field, value)
+    client.results = [result]
+    client.article = SimpleNamespace(
+        id="s1", name="Lait", producer="Marque", unit_quantity="1 L", price=139
+    )
+
+    assert gateway.search("lait") == [ProductSnapshot("s1", "Lait", "Marque", "1 L", 139)]
+    assert client.article_ids == ["s1"]
+
+
+@pytest.mark.parametrize(
+    ("result_id", "price_ranges", "article"),
+    [
+        (None, None, None),
+        ("s1", None, None),
+        ("s1", None, SimpleNamespace(id="other")),
+        (
+            "s1",
+            [{"min": 100, "max": 200}],
+            SimpleNamespace(id="s1", name="Lait", unit_quantity="1 L", price=139),
+        ),
+        ("s1", None, SimpleNamespace(id="s1", name="Lait", unit_quantity="1 L", price=None)),
+        ("s1", None, SimpleNamespace(id="s1", name="Lait", unit_quantity=None, price=139)),
+        (
+            "s1",
+            None,
+            SimpleNamespace(
+                id="s1", name="Lait", unit_quantity="1 L", price=139,
+                bundle_variant_ids=["s2"],
+            ),
+        ),
+    ],
+)
+def test_unverifiable_search_result_is_not_offered(
+    search_gateway, caplog, result_id, price_ranges, article
+):
+    gateway, client = search_gateway
+    client.results = [
+        SimpleNamespace(
+            id=result_id, name="Lait", display_price=None, unit_quantity="1 L",
+            price_ranges=price_ranges,
+        )
+    ]
+    client.article = article
+
+    assert gateway.search("lait") == []
+    assert client.article_ids == ([] if result_id is None else ["s1"])
+    assert caplog.records
 
 
 def test_gateway_can_overfetch_candidates_for_format_filtering(tmp_path):

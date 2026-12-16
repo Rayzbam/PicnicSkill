@@ -134,11 +134,12 @@ def test_success_adds_exact_id_only_after_yes(tmp_path):
     result = conversation.add_product("user", "session", "lait", "2")
     assert "Voulez-vous ajouter ce produit exact" in result.text
     assert "2,98 euros" in result.text
-    assert gateway.article_ids == ["s100"]
+    assert gateway.article_ids == []
     assert cart_adder.additions == []
 
     result = conversation.confirm("user", "session")
     assert "ajouté à votre panier" in result.text
+    assert gateway.verified_ids == ["s100"]
     assert cart_adder.additions == [("s100", 2)]
 
 
@@ -151,7 +152,7 @@ def test_single_result_uses_quantity_already_given_in_initial_request(tmp_path):
 
     assert "Voulez-vous ajouter ce produit exact" in result.text
     assert "Combien" not in result.text
-    assert gateway.article_ids == ["s100"]
+    assert gateway.article_ids == []
     assert cart_adder.additions == []
     conversation.confirm("user", "session")
     assert cart_adder.additions == [("s100", 3)]
