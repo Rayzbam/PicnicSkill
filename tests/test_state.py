@@ -1,4 +1,6 @@
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 from picnic_skill.picnic import ProductSnapshot
 from picnic_skill.state import StateStore
@@ -127,6 +129,26 @@ def test_processing_favorite_cannot_be_replaced_or_deleted_by_duplicate_requests
     store.complete_addition("user", "session", True)
     assert store.get_pending("user", "session").status == "done"
 
+
+def test_concurrent_yes_and_quantity_reply_claim_favorite_only_once(tmp_path):
+    path = tmp_path / "state.sqlite3"
+    stores = [StateStore(path), StateStore(path)]
+    product = ProductSnapshot("s123", "Lait", None, "1 L", 129)
+    stores[0].save_favorite_confirmation(
+        "user", "session", "lait", product, 1, [product], None, 9999999999
+    )
+    barrier = Barrier(2)
+
+    def claim(index):
+        barrier.wait(timeout=5)
+        if index == 0:
+            return stores[index].claim_confirmation("user", "session")
+        return stores[index].claim_favorite_quantity("user", "session", product, 2)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(claim, [0, 1]))
+    assert sum(result is not None for result in results) == 1
+    assert stores[0].get_pending("user", "session").status == "processing"
 
 def test_expired_selected_product_cannot_be_claimed_for_direct_add(tmp_path):
     current_time = [100]

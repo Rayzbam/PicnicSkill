@@ -216,6 +216,123 @@ def test_recent_purchase_prompt_is_short_and_preserves_product_details(
     assert adder.additions == [(product.product_id, 1)]
 
 
+@pytest.mark.parametrize("slot", ["choice", "quantity", "add_quantity"])
+@pytest.mark.parametrize("quantity", ["1", "2", "20"])
+def test_quantity_reply_adds_announced_favorite_once_without_confirmation(
+    tmp_path, slot, quantity
+):
+    gateway = FakeGateway([PRODUCT, SECOND_PRODUCT])
+    adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=adder)
+    conversation.favorites = FakeFavorites()
+    conversation.add_product("user", "session", "lait", None)
+
+    if slot == "add_quantity":
+        result = conversation.add_product("user", "session", None, quantity)
+    else:
+        result = conversation.choose_product(
+            "user", "session",
+            quantity if slot == "choice" else None,
+            quantity if slot == "quantity" else None,
+        )
+
+    amount = "un" if quantity == "1" else quantity
+    assert result.text == f"J'en ai ajouté {amount} au panier."
+    assert adder.additions == [("s200", int(quantity))]
+    assert gateway.article_ids == ["s200"]
+    assert gateway.verified_ids == []
+    conversation.choose_product("user", "session", quantity)
+    conversation.confirm("user", "session")
+    assert adder.additions == [("s200", int(quantity))]
+
+
+@pytest.mark.parametrize("initial_quantity", [None, "3"])
+def test_bare_quantity_slot_selects_classic_option_without_changing_amount(
+    tmp_path, initial_quantity
+):
+    gateway = FakeGateway([PRODUCT, SECOND_PRODUCT, THIRD_PRODUCT])
+    adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=adder)
+    conversation.add_product("user", "session", "lait", initial_quantity)
+
+    response = conversation.choose_product("user", "session", None, "2")
+
+    if initial_quantity is None:
+        assert response.elicit_slot == "quantity"
+        assert "Lait entier" in response.text
+        assert adder.additions == []
+        conversation.choose_product("user", "session", None, "4")
+        assert adder.additions == [("s200", 4)]
+    else:
+        assert adder.additions == [("s200", 3)]
+
+@pytest.mark.parametrize("quantity", ["0", "21", "-1", "deux", None])
+def test_invalid_favorite_quantity_blocks_old_quantity_until_corrected(
+    tmp_path, quantity
+):
+    gateway = FakeGateway(PRODUCT)
+    adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=adder)
+    conversation.favorites = FakeFavorites(product_id="s100")
+    conversation.add_product("user", "session", "lait", None)
+
+    result = conversation.choose_product("user", "session", None, quantity)
+    assert result.elicit_slot == "quantity"
+    assert "entre 1 et 20" in result.text
+    conversation.confirm("user", "session")
+    assert adder.additions == []
+    result = conversation.choose_product("user", "session", None, "2")
+    assert result.text == "J'en ai ajouté 2 au panier."
+    assert adder.additions == [("s100", 2)]
+
+
+@pytest.mark.parametrize("scope", [("user", "other"), ("other", "session")])
+def test_quantity_reply_cannot_add_another_sessions_favorite(tmp_path, scope):
+    adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, FakeGateway(PRODUCT), cart_adder=adder)
+    conversation.favorites = FakeFavorites(product_id="s100")
+    conversation.add_product("user", "session", "lait", None)
+    conversation.choose_product(*scope, "2")
+    assert adder.additions == []
+    conversation.confirm("user", "session")
+    assert adder.additions == [("s100", 1)]
+
+
+@pytest.mark.parametrize("action", ["expire", "cancel", "refuse"])
+def test_quantity_reply_does_not_add_a_discarded_favorite(tmp_path, action):
+    clock = [1000]
+    adder = FakeCartAdder()
+    conversation = make_conversation(
+        tmp_path, FakeGateway(PRODUCT), now=lambda: clock[0], cart_adder=adder
+    )
+    conversation.favorites = FakeFavorites(product_id="s100")
+    conversation.add_product("user", "session", "lait", None)
+    if action == "expire":
+        clock[0] += 601
+    elif action == "cancel":
+        conversation.cancel("user", "session")
+    else:
+        conversation.refuse("user", "session")
+    response = conversation.choose_product("user", "session", "2")
+    assert "ai ajouté" not in response.text
+    assert adder.additions == []
+
+
+def test_failed_quantity_addition_never_announces_success_or_retries(tmp_path):
+    gateway = FakeGateway(PRODUCT)
+    adder = FakeCartAdder(error=HomeAssistantServiceError("failed"))
+    conversation = make_conversation(tmp_path, gateway, cart_adder=adder)
+    conversation.favorites = FakeFavorites(product_id="s100")
+    conversation.add_product("user", "session", "lait", None)
+    response = conversation.choose_product("user", "session", None, "2")
+    assert "ne peux pas confirmer" in response.text
+    assert "ai ajouté" not in response.text
+    adder.error = None
+    conversation.choose_product("user", "session", None, "2")
+    conversation.confirm("user", "session")
+    assert adder.additions == []
+
+
 def test_favorite_refusal_offers_classic_three_results_and_preserves_quantity(tmp_path):
     gateway = FakeGateway([PRODUCT, SECOND_PRODUCT, THIRD_PRODUCT])
     adder = FakeCartAdder()

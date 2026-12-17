@@ -40,6 +40,10 @@ def test_interaction_model_supports_manual_slot_elicitation():
     }.issubset(cancel_addition_samples)
     assert "AMAZON.NavigateHomeIntent" in language_intents
     assert "{choice}" in choice_slot["samples"]
+    assert {
+        "{quantity}", "mets en {quantity}", "ajoute en {quantity}",
+        "ajoutes en {quantity}",
+    }.issubset(language_intents["ChooseProductIntent"]["samples"])
     assert model["dialog"]["delegationStrategy"] == "SKILL_RESPONSE"
 
     for intent_name, expected_slots in {

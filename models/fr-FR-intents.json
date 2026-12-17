@@ -62,6 +62,10 @@
             }
           ],
           "samples": [
+            "{quantity}",
+            "mets en {quantity}",
+            "ajoute en {quantity}",
+            "ajoutes en {quantity}",
             "le {choice}",
             "je choisis le {choice}",
             "je prends le {choice}",
