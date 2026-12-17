@@ -5,7 +5,7 @@ from pathlib import Path
 def test_interaction_model_supports_manual_slot_elicitation():
     model_path = Path(__file__).parents[1] / "models" / "fr-FR-intents.json"
     model = json.loads(model_path.read_text(encoding="utf-8"))["interactionModel"]
-    assert model["languageModel"]["invocationName"] == "courses picnic"
+    assert model["languageModel"]["invocationName"] == "panier pique nique"
     language_intents = {
         intent["name"]: intent
         for intent in model["languageModel"]["intents"]
