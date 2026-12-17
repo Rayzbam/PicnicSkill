@@ -1,8 +1,8 @@
 # Skill Alexa Picnic
 
-Cette skill française propose jusqu'à trois résultats Picnic correspondant à la demande, avec les détails disponibles, puis demande à l'utilisateur de choisir le produit exact. Si un seul résultat est trouvé, elle passe directement à la quantité. Une quantité déjà fournie est conservée ; sinon, la skill la demande après le choix. Elle récapitule ensuite le produit et n'appelle l'ajout au panier qu'après un « oui » explicite. Un « non », un choix invalide, une recherche vide, une erreur ou une confirmation périmée ne déclenche aucun ajout. La skill ne valide pas de panier et ne passe jamais de commande.
+Cette skill française recherche des produits Picnic et propose en priorité le produit acheté le plus récemment parmi les résultats correspondants. Elle annonce son prix actuel, demande confirmation et utilise une quantité de un si aucune quantité n'a été précisée. En cas de refus, ou sans produit correspondant dans l'historique, elle propose le parcours classique : jusqu'à trois résultats à choisir, ou la quantité pour un résultat unique. Le choix explicite d'un des résultats multiples et la quantité suffisent à déclencher l'ajout ; un résultat unique nécessite une confirmation. La skill ne valide pas de panier et ne passe jamais de commande.
 
-Le service utilise l'API non officielle [`python-picnic-api2==2.0.4`](https://pypi.org/project/python-picnic-api2/2.0.4/) en lecture seule pour rechercher et vérifier les articles. L'ajout passe par le service Home Assistant [`picnic.add_product`](https://www.home-assistant.io/actions/picnic.add_product/), avec l'identifiant exact et la quantité ; le code ne modifie pas directement le panier par l'API Picnic. Les appels réseau ont des délais d'attente courts et ne sont pas automatiquement rejoués. Picnic peut modifier ses endpoints ou limiter l'accès ; le service échoue alors sans essayer un autre produit. Les prix et la disponibilité peuvent évoluer entre la recherche, la confirmation et la mise à jour du panier. Avant l'ajout, l'article correspondant à l'identifiant Picnic est relu et son format et son prix sont comparés à ceux précédemment présentés ; son nom et sa marque ne sont pas comparés.
+Le service utilise l'API non officielle [`python-picnic-api2==2.0.4`](https://pypi.org/project/python-picnic-api2/2.0.4/) en lecture seule pour rechercher et vérifier les articles. L'ajout passe par le service Home Assistant [`picnic.add_product`](https://www.home-assistant.io/actions/picnic.add_product/), avec l'identifiant exact et la quantité ; le code ne modifie pas directement le panier par l'API Picnic. Les appels réseau ont des délais d'attente courts et ne sont pas automatiquement rejoués. Picnic peut modifier ses endpoints ou limiter l'accès. Les prix et la disponibilité peuvent évoluer entre la recherche, la confirmation et la mise à jour du panier. Dans le parcours classique, le format et le prix sont relus avant l'ajout ; pour un achat récent proposé, ils sont relus avant la proposition mais pas après le « oui ». Son prix et sa disponibilité peuvent donc avoir changé au moment de l'ajout.
 
 Pour présenter les résultats, la skill utilise les données de recherche quand l'identifiant, le nom, le format et un prix unique sont disponibles. Si le nom, le format ou le prix manque, elle essaie de lire les détails de l'article ; sans identifiant valide, ou si le prix ou le format reste incertain, elle écarte le résultat. Les fourchettes de prix et les articles dont les détails ne donnent qu'un prix par unité de pack sont considérés comme ambigus et ne sont pas proposés.
 
@@ -42,29 +42,11 @@ Saisissez l'adresse e-mail, le mot de passe et le code reçu par SMS aux invites
 
 La persistance et le renouvellement du jeton n'ont pas été vérifiés en conditions réelles dans cette livraison. Si le jeton expire ou est révoqué, le service échoue sans ajouter de produit ; relancez la configuration interactive pour refaire la connexion et la vérification SMS. Aucun mot de passe n'est stocké pour une reconnexion automatique.
 
-## Diagnostic ponctuel de l'historique Picnic
+## Achats récents
 
-Ce diagnostic sert uniquement à déterminer les données accessibles avant de concevoir les produits habituels. Il utilise l'API non officielle en lecture seule : liste des livraisons, puis détail d'au plus trois livraisons les plus récentes dont la date de création et l'identifiant sont présents. Les commandes à venir peuvent aussi figurer dans le résultat ; le statut et les mois sont ceux renvoyés par Picnic. L'absence de résultats ne prouve pas qu'aucune commande passée n'existe.
+La skill actualise en arrière-plan les produits des dix dernières livraisons terminées au lancement ou lors d'une demande directe, sept jours après la dernière actualisation réussie par défaut. Réglez `PICNIC_FAVORITES_REFRESH_DAYS` dans `.env` sur un nombre entier positif pour changer ce délai, puis reconstruisez et redémarrez le service. Lors de la première utilisation ou si l'historique n'est pas encore chargé, la recherche classique reste disponible. En cas d'échec, la dernière liste conservée reste utilisable et une nouvelle tentative est possible après une heure ; consultez les journaux du service et, si nécessaire, renouvelez la session Picnic. Si plusieurs résultats correspondent à des achats de même date et qu'aucun n'est plus récent, la skill propose le parcours classique.
 
-Après avoir déployé cette version, ouvrez un terminal SSH dans le dossier du stack. Arrêtez la skill depuis Dockge avant de lancer la commande, et ne la redémarrez pas avant la fin : deux processus ne doivent pas utiliser simultanément la session Picnic. La lecture peut renouveler le jeton enregistré dans le volume. Elle ne modifie ni le panier ni les commandes.
-
-```sh
-docker compose run --rm --no-deps --entrypoint python picnic-skill -m picnic_skill.diagnose_order_history
-```
-
-Le résultat est affiché dans le terminal, sans réponse brute, identifiant, nom de produit, prix, adresse ou données de paiement. Il indique les nombres, statuts, mois extrêmes et champs présents ; leur présence ne prouve ni que les identifiants sont réutilisables pour l'ajout, ni que les prix correspondent au prix unitaire payé. Ces statistiques et les dates restent personnelles : vérifiez-les avant tout partage. Ne partagez jamais le fichier de session, les jetons ou les données brutes. Redémarrez ensuite la skill dans Dockge, même si le diagnostic échoue.
-
-### Comparer les produits et les prix
-
-Le second diagnostic lit au plus les dix livraisons `COMPLETED` les plus récentes avec date et identifiant, ignore les commandes explicitement annulées et recherche au maximum cinq produits distincts par nom. Il compare les identifiants d'article et de ligne aux identifiants des résultats de recherche, sans appeler l'ajout au panier. Une correspondance est un indice utile, mais ne garantit pas la disponibilité ni l'ajout ; son absence ne prouve pas qu'un article est indisponible.
-
-Après déploiement et reconstruction de l'image, arrêtez la skill et tout autre processus utilisant la même session Picnic, puis lancez depuis le dossier du stack :
-
-```sh
-docker compose run --rm --no-deps --entrypoint python picnic-skill -m picnic_skill.diagnose_history_products
-```
-
-Le rapport ne contient que des nombres. Les comparaisons de prix ne concernent que les lignes contenant un seul article avec quantité explicite ; elles ne suffisent pas à établir le prix réellement payé ni à interpréter remises et promotions. Pour comparer vous-même au reçu Picnic, vous pouvez ajouter `--examples` à la commande : les exemples montrent alors des noms, dates et prix d'achats privés dans votre terminal. **Ne les partagez pas sans les examiner et masquer les données que vous souhaitez garder privées.** Les commandes de diagnostic ne modifient pas le panier, mais peuvent renouveler la session. Redémarrez la skill après la fin, y compris en cas d'erreur.
+Les identifiants, noms, formats, dates et prix historiques interprétables sont conservés dans `favorites.sqlite3` dans le volume privé `picnic-data`. Protégez ce volume et ses sauvegardes. Le prix historique n'est annoncé que lorsque la ligne et la quantité permettent un calcul unitaire et que le format correspond ; promotions et arrondis peuvent néanmoins rendre ce calcul différent du prix réellement payé. Les résultats restent ceux de la recherche Picnic et une correspondance d'identifiant ne garantit pas la disponibilité. Utilisez un seul processus de service pour cette session Picnic : plusieurs workers, réplicas ou commandes simultanées ne sont pas pris en charge.
 
 ## Configuration Alexa
 

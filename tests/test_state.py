@@ -110,6 +110,24 @@ def test_processing_addition_cannot_be_cancelled(tmp_path):
     assert store.get_pending("user", "session").status == "processing"
 
 
+def test_processing_favorite_cannot_be_replaced_or_deleted_by_duplicate_requests(tmp_path):
+    store = StateStore(tmp_path / "state.sqlite3")
+    product = ProductSnapshot("s123", "Lait", None, "1 L", 129)
+    assert store.save_favorite_confirmation(
+        "user", "session", "lait", product, 1, [product], None, 9999999999
+    )
+    assert store.claim_confirmation("user", "session").status == "favorite_confirm"
+    assert store.claim_confirmation("user", "session") is None
+    assert store.select_candidate("user", "session", 1) is None
+    assert not store.save_favorite_confirmation(
+        "user", "session", "lait", product, 1, [product], None, 9999999999
+    )
+    assert not store.save_quantity("user", "session", "lait", product, None, 9999999999)
+    assert store.get_pending("user", "session").status == "processing"
+    store.complete_addition("user", "session", True)
+    assert store.get_pending("user", "session").status == "done"
+
+
 def test_expired_selected_product_cannot_be_claimed_for_direct_add(tmp_path):
     current_time = [100]
     store = StateStore(tmp_path / "state.sqlite3", now=lambda: current_time[0])

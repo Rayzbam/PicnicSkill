@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from ask_sdk_core.skill_builder import SkillBuilder
 from ask_sdk_model import (
     Intent,
@@ -134,6 +135,42 @@ def test_add_product_elicits_choice_on_choice_intent():
     assert builder.directive.updated_intent.name == "ChooseProductIntent"
     assert builder.directive.updated_intent.slots["choice"].value is None
     assert builder.directive.updated_intent.slots["quantity"].value == "2"
+
+
+@pytest.mark.parametrize("slot", ["choice", "quantity"])
+def test_refusing_favorite_elicits_slot_on_choice_intent(slot):
+    class FakeConversation:
+        def refuse(self, *_arguments):
+            return ConversationResponse("Continuez.", elicit_slot=slot, should_end_session=False)
+
+    builder = FakeResponseBuilder()
+    handler_input = SimpleNamespace(
+        request_envelope=SimpleNamespace(
+            session=SimpleNamespace(
+                session_id="session", user=SimpleNamespace(user_id="user")
+            )
+        ),
+        response_builder=builder,
+    )
+    NoHandler(FakeConversation()).handle(handler_input)
+
+    assert builder.directive.slot_to_elicit == slot
+    assert builder.directive.updated_intent.name == "ChooseProductIntent"
+    assert set(builder.directive.updated_intent.slots) == {"choice", "quantity"}
+
+
+def test_launch_schedules_history_refresh():
+    class FakeConversation:
+        refreshed = False
+
+        def refresh_favorites(self):
+            self.refreshed = True
+
+    conversation = FakeConversation()
+    LaunchHandler(conversation).handle(
+        SimpleNamespace(response_builder=FakeResponseBuilder())
+    )
+    assert conversation.refreshed
 
 
 def test_choose_product_handler_passes_choice_and_quantity_slots():

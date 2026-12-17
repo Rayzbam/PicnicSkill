@@ -168,9 +168,17 @@ class NoHandler(AbstractRequestHandler):
 
     def handle(self, handler_input):
         user_id, session_id = _session_identity(handler_input)
-        return _response(
-            handler_input, self.conversation.refuse(user_id, session_id)
-        )
+        result = self.conversation.refuse(user_id, session_id)
+        intent = None
+        if result.elicit_slot in ("choice", "quantity"):
+            intent = Intent(
+                name="ChooseProductIntent",
+                slots={
+                    "choice": Slot(name="choice"),
+                    "quantity": Slot(name="quantity"),
+                },
+            )
+        return _response(handler_input, result, intent)
 
 
 class CancelAdditionHandler(AbstractRequestHandler):
@@ -210,10 +218,15 @@ class CancelHandler(AbstractRequestHandler):
 
 
 class LaunchHandler(AbstractRequestHandler):
+    def __init__(self, conversation=None):
+        self.conversation = conversation
+
     def can_handle(self, handler_input):
         return _request_type(handler_input) == "LaunchRequest"
 
     def handle(self, handler_input):
+        if self.conversation is not None:
+            self.conversation.refresh_favorites()
         return (
             handler_input.response_builder.speak(
                 "Dites, par exemple, ajoute du lait aux courses. "
