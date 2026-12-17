@@ -54,6 +54,18 @@ docker compose run --rm --no-deps --entrypoint python picnic-skill -m picnic_ski
 
 Le résultat est affiché dans le terminal, sans réponse brute, identifiant, nom de produit, prix, adresse ou données de paiement. Il indique les nombres, statuts, mois extrêmes et champs présents ; leur présence ne prouve ni que les identifiants sont réutilisables pour l'ajout, ni que les prix correspondent au prix unitaire payé. Ces statistiques et les dates restent personnelles : vérifiez-les avant tout partage. Ne partagez jamais le fichier de session, les jetons ou les données brutes. Redémarrez ensuite la skill dans Dockge, même si le diagnostic échoue.
 
+### Comparer les produits et les prix
+
+Le second diagnostic lit au plus les dix livraisons `COMPLETED` les plus récentes avec date et identifiant, ignore les commandes explicitement annulées et recherche au maximum cinq produits distincts par nom. Il compare les identifiants d'article et de ligne aux identifiants des résultats de recherche, sans appeler l'ajout au panier. Une correspondance est un indice utile, mais ne garantit pas la disponibilité ni l'ajout ; son absence ne prouve pas qu'un article est indisponible.
+
+Après déploiement et reconstruction de l'image, arrêtez la skill et tout autre processus utilisant la même session Picnic, puis lancez depuis le dossier du stack :
+
+```sh
+docker compose run --rm --no-deps --entrypoint python picnic-skill -m picnic_skill.diagnose_history_products
+```
+
+Le rapport ne contient que des nombres. Les comparaisons de prix ne concernent que les lignes contenant un seul article avec quantité explicite ; elles ne suffisent pas à établir le prix réellement payé ni à interpréter remises et promotions. Pour comparer vous-même au reçu Picnic, vous pouvez ajouter `--examples` à la commande : les exemples montrent alors des noms, dates et prix d'achats privés dans votre terminal. **Ne les partagez pas sans les examiner et masquer les données que vous souhaitez garder privées.** Les commandes de diagnostic ne modifient pas le panier, mais peuvent renouveler la session. Redémarrez la skill après la fin, y compris en cas d'erreur.
+
 ## Configuration Alexa
 
 Le fichier `models/fr-FR-intents.json` contient le modèle d'interaction complet au format JSON de la console Alexa Developer pour `fr-FR`, avec le nom d'invocation `courses picnic`, les intents, les slots, le dialogue et les prompts d'élicitation. Chaque slot marqué `elicitationRequired` doit référencer un prompt non vide déclaré dans `prompts`, sinon Alexa refuse de construire le modèle. Dans la console Alexa Developer, remplace le modèle `fr-FR` par ce JSON si tu n'y as pas d'autres intents ou réglages à conserver ; sinon, fusionne les entrées nécessaires et garde une copie de sauvegarde. Enregistre et reconstruis le modèle pour activer notamment la question sur le prix du panier.
