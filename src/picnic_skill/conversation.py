@@ -166,6 +166,10 @@ class PicnicConversation:
         if quantity_value is None:
             quantity_value = phrase_quantity
         pending = self.state_store.get_pending(user_key, session_key)
+        if pending is not None and pending.status == "favorite_confirm" and not term:
+            return self._handle_favorite_quantity(
+                user_key, session_key, pending, quantity_value
+            )
         if (
             pending is not None
             and pending.status in ("quantity", "quantity_after_choice")
@@ -336,17 +340,25 @@ class PicnicConversation:
             )
         user_key, session_key = scope
         pending = self.state_store.get_pending(user_key, session_key)
+        if pending is not None and pending.status == "favorite_confirm":
+            return self._handle_favorite_quantity(
+                user_key, session_key, pending,
+                quantity_value if quantity_value is not None else choice_value,
+            )
         if pending is not None and pending.status in (
             "quantity",
             "quantity_after_choice",
         ):
             return self._handle_quantity(
-                user_key, session_key, pending, quantity_value
+                user_key, session_key, pending,
+                quantity_value if quantity_value is not None else choice_value,
             )
         if pending is None or pending.status != "choose":
             return ConversationResponse(
                 "Aucun choix de produit n'est en attente. Recommencez la recherche."
             )
+        if choice_value is None:
+            choice_value, quantity_value = quantity_value, None
         choice = self._parse_choice(choice_value, len(pending.candidates))
         if choice is None:
             return ConversationResponse(
@@ -365,6 +377,33 @@ class PicnicConversation:
             quantity_value = str(selected.quantity)
         return self._handle_quantity(
             user_key, session_key, selected, quantity_value
+        )
+
+    def _handle_favorite_quantity(self, user_key, session_key, pending, value):
+        quantity = self._parse_quantity(value)
+        if quantity is None:
+            if not self.state_store.update_favorite_quantity(
+                user_key, session_key, pending.product, None
+            ):
+                return ConversationResponse(
+                    "Cette proposition n'est plus modifiable. Rien n'a été ajouté."
+                )
+            return ConversationResponse(
+                f"Donnez un nombre entre 1 et {self.max_quantity}.",
+                elicit_slot="quantity",
+                should_end_session=False,
+            )
+        selected = self.state_store.claim_favorite_quantity(
+            user_key, session_key, pending.product, quantity
+        )
+        if selected is None:
+            return ConversationResponse(
+                "Cette proposition n'est plus modifiable. Rien n'a été ajouté."
+            )
+        amount = "un" if quantity == 1 else str(quantity)
+        return self._add_claimed_product(
+            user_key, session_key, selected,
+            success_text=f"J'en ai ajouté {amount} au panier.",
         )
 
     def _handle_quantity(self, user_key, session_key, pending, quantity_value):
@@ -418,7 +457,7 @@ class PicnicConversation:
             )
         return self._add_claimed_product(user_key, session_key, pending)
 
-    def _add_claimed_product(self, user_key, session_key, pending):
+    def _add_claimed_product(self, user_key, session_key, pending, success_text=None):
         try:
             if pending.status != "favorite_confirm":
                 self.gateway.verify_current(pending.product)
@@ -449,7 +488,9 @@ class PicnicConversation:
                 "Vérifiez votre panier Picnic avant de réessayer."
             )
         self.state_store.complete_addition(user_key, session_key, True)
-        return ConversationResponse("Le produit a été ajouté à votre panier Picnic.")
+        return ConversationResponse(
+            success_text or "Le produit a été ajouté à votre panier Picnic."
+        )
 
     def refuse(self, user_id, session_id):
         scope = self._scope(user_id, session_id)

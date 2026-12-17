@@ -15,7 +15,9 @@ from ask_sdk_model import (
     User,
 )
 
-from picnic_skill.conversation import ConversationResponse
+from picnic_skill.conversation import ConversationResponse, PicnicConversation
+from picnic_skill.picnic import ProductSnapshot
+from picnic_skill.state import StateStore
 from picnic_skill.skill import (
     AddProductHandler,
     CancelAdditionHandler,
@@ -207,6 +209,46 @@ def test_choose_product_handler_passes_choice_and_quantity_slots():
     handler.handle(handler_input)
 
     assert conversation.arguments == ("user", "session", "2", "4")
+
+
+@pytest.mark.parametrize("slot", ["choice", "quantity"])
+def test_quantity_reply_dispatches_direct_addition_of_pending_favorite(tmp_path, slot):
+    product = ProductSnapshot("s123", "Lardons", None, "2 x 75 g", 189)
+    additions = []
+    gateway = SimpleNamespace(
+        search=lambda *_args, **_kwargs: [product],
+        get_article=lambda _id: product,
+    )
+    favorites = SimpleNamespace(
+        schedule_refresh=lambda: None,
+        most_recent=lambda _products: SimpleNamespace(
+            product_id=product.product_id, price_cents=None, format=product.format
+        ),
+    )
+    conversation = PicnicConversation(
+        gateway,
+        SimpleNamespace(add_product=lambda product_id, quantity: additions.append((product_id, quantity))),
+        StateStore(tmp_path / "state.sqlite3"),
+        b"test HMAC key with enough bytes for SHA-256",
+        favorites=favorites,
+    )
+    conversation.add_product("user", "session", "lardons", None)
+    request = IntentRequest(
+        locale="fr-FR",
+        intent=Intent(name="ChooseProductIntent", slots={slot: Slot(name=slot, value="2")}),
+    )
+    skill = _build_skill_for_request_tests(conversation)
+    response = skill.invoke(
+        request_envelope=RequestEnvelope(
+            version="1.0",
+            session=Session(session_id="session", user=User(user_id="user")),
+            request=request,
+        ),
+        context=None,
+    )
+
+    assert "J'en ai ajouté 2 au panier." in response.response.output_speech.ssml
+    assert additions == [("s123", 2)]
 
 
 def _build_skill_for_request_tests(conversation):

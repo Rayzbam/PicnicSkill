@@ -3,7 +3,7 @@ import os
 import sqlite3
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from picnic_skill.picnic import ProductSnapshot
@@ -170,6 +170,46 @@ class StateStore:
                 (user_key, session_key),
             ).fetchone()
             return self._pending_from_row(updated)
+
+    def update_favorite_quantity(self, user_key, session_key, product, quantity):
+        with self._lock, self._connect() as connection:
+            cursor = connection.execute(
+                """
+                UPDATE pending_actions
+                SET quantity = ?, fallback_quantity = ?
+                WHERE user_key = ? AND session_key = ?
+                    AND status = 'favorite_confirm' AND expires_at > ?
+                    AND product_id = ?
+                """,
+                (
+                    quantity, quantity, user_key, session_key,
+                    int(self.now()), product.product_id,
+                ),
+            )
+            return cursor.rowcount == 1
+
+    def claim_favorite_quantity(self, user_key, session_key, product, quantity):
+        with self._lock, self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                """
+                SELECT * FROM pending_actions
+                WHERE user_key = ? AND session_key = ?
+                    AND status = 'favorite_confirm' AND expires_at > ?
+                    AND product_id = ?
+                """,
+                (user_key, session_key, int(self.now()), product.product_id),
+            ).fetchone()
+            if row is None:
+                return None
+            connection.execute(
+                """
+                UPDATE pending_actions SET status = 'processing', quantity = ?
+                WHERE user_key = ? AND session_key = ?
+                """,
+                (quantity, user_key, session_key),
+            )
+            return replace(self._pending_from_row(row), quantity=quantity)
 
     def select_candidate(self, user_key, session_key, choice_number):
         now = int(self.now())
@@ -421,6 +461,8 @@ class StateStore:
                 )
                 return None
             if row["status"] not in ("confirm", "favorite_confirm"):
+                return None
+            if row["quantity"] is None:
                 return None
             cursor = connection.execute(
                 """
