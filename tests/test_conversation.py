@@ -151,7 +151,7 @@ def test_favorite_is_confirmed_once_without_rechecking(tmp_path):
     assert "Lait entier" in result.text
     assert "1,59 euros" in result.text
     assert "1,25 euros" in result.text
-    assert "1 unité" in result.text
+    assert result.text.endswith("J'en ajoute un ?")
     assert conversation.favorites.refreshes == 1
     assert adder.additions == []
     assert "Aucun produit exact" in conversation.confirm("user", "other").text
@@ -170,7 +170,50 @@ def test_uncertain_historical_price_is_not_announced(tmp_path, price, format):
 
     result = conversation.add_product("user", "session", "lait", "2")
     assert "dernier achat" not in result.text
-    assert "2 unités" in result.text
+    assert result.text.endswith("J'en ajoute 2 ?")
+
+
+@pytest.mark.parametrize(
+    ("name", "brand", "expected_name"),
+    [
+        (
+            "Monique Ranou Lardons de volaille fumés",
+            "Monique Ranou",
+            "Monique Ranou Lardons de volaille fumés",
+        ),
+        (
+            "Lardons de volaille fumés",
+            "Monique Ranou",
+            "Lardons de volaille fumés Monique Ranou",
+        ),
+        ("Lardons ACME", "Acme", "Lardons ACME"),
+        ("Lardons Acmeline", "Acme", "Lardons Acmeline Acme"),
+        ("Lardons", None, "Lardons"),
+        ("Lardons  Monique   Ranou", "Monique Ranou", "Lardons Monique Ranou"),
+    ],
+)
+def test_recent_purchase_prompt_is_short_and_preserves_product_details(
+    tmp_path, name, brand, expected_name
+):
+    product = replace(PRODUCT, name=name, brand=brand, format="2 x 75 g", price_cents=189)
+    gateway = FakeGateway(product)
+    adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=adder)
+    conversation.favorites = FakeFavorites(
+        product_id=product.product_id, price=185, format=product.format
+    )
+
+    result = conversation.add_product("user", "session", "lardons", None)
+
+    assert result.text == (
+        f"{expected_name}, 2 x 75 g : 1,89 euros, "
+        "contre 1,85 euros au dernier achat. J'en ajoute un ?"
+    )
+    assert result.should_end_session is False
+    assert result.elicit_slot is None
+    assert adder.additions == []
+    conversation.confirm("user", "session")
+    assert adder.additions == [(product.product_id, 1)]
 
 
 def test_favorite_refusal_offers_classic_three_results_and_preserves_quantity(tmp_path):

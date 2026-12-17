@@ -261,21 +261,28 @@ class PicnicConversation:
                     return ConversationResponse(
                         "Un ajout est déjà en cours. Vérifiez votre panier avant de réessayer."
                     )
-                text = self._describe(current)
+                name = " ".join(current.name.split())
+                if current.brand:
+                    brand = " ".join(current.brand.split())
+                    if brand and not re.search(
+                        rf"(?<!\w){re.escape(brand)}(?!\w)", name, re.IGNORECASE
+                    ):
+                        name += f" {brand}"
+                text = (
+                    f"{name}, {current.format} : "
+                    f"{self._format_price(current.price_cents)}"
+                )
                 if (
                     favorite.price_cents is not None
                     and favorite.format is not None
                     and self._normalize(favorite.format) == self._normalize(current.format)
                 ):
                     text += (
-                        " Lors de votre dernier achat, son prix était de "
-                        f"{self._format_price(favorite.price_cents)} l'unité."
+                        f", contre {self._format_price(favorite.price_cents)} "
+                        "au dernier achat"
                     )
-                unit = "unité" if favorite_quantity == 1 else "unités"
-                text += (
-                    f" Voulez-vous ajouter {favorite_quantity} {unit} "
-                    "de ce produit au panier ?"
-                )
+                amount = "un" if favorite_quantity == 1 else str(favorite_quantity)
+                text += f". J'en ajoute {amount} ?"
                 return ConversationResponse(text, should_end_session=False)
         products = products[:MAX_SEARCH_RESULTS]
         if len(products) > 1:
