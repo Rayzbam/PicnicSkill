@@ -1,7 +1,7 @@
 {
   "interactionModel": {
     "languageModel": {
-      "invocationName": "courses picnic",
+      "invocationName": "panier pique nique",
       "intents": [
         {
           "name": "AddProductIntent",
