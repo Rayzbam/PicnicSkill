@@ -42,6 +42,18 @@ Saisissez l'adresse e-mail, le mot de passe et le code reçu par SMS aux invites
 
 La persistance et le renouvellement du jeton n'ont pas été vérifiés en conditions réelles dans cette livraison. Si le jeton expire ou est révoqué, le service échoue sans ajouter de produit ; relancez la configuration interactive pour refaire la connexion et la vérification SMS. Aucun mot de passe n'est stocké pour une reconnexion automatique.
 
+## Diagnostic ponctuel de l'historique Picnic
+
+Ce diagnostic sert uniquement à déterminer les données accessibles avant de concevoir les produits habituels. Il utilise l'API non officielle en lecture seule : liste des livraisons, puis détail d'au plus trois livraisons les plus récentes dont la date de création et l'identifiant sont présents. Les commandes à venir peuvent aussi figurer dans le résultat ; le statut et les mois sont ceux renvoyés par Picnic. L'absence de résultats ne prouve pas qu'aucune commande passée n'existe.
+
+Après avoir déployé cette version, ouvrez un terminal SSH dans le dossier du stack. Arrêtez la skill depuis Dockge avant de lancer la commande, et ne la redémarrez pas avant la fin : deux processus ne doivent pas utiliser simultanément la session Picnic. La lecture peut renouveler le jeton enregistré dans le volume. Elle ne modifie ni le panier ni les commandes.
+
+```sh
+docker compose run --rm --no-deps --entrypoint python picnic-skill -m picnic_skill.diagnose_order_history
+```
+
+Le résultat est affiché dans le terminal, sans réponse brute, identifiant, nom de produit, prix, adresse ou données de paiement. Il indique les nombres, statuts, mois extrêmes et champs présents ; leur présence ne prouve ni que les identifiants sont réutilisables pour l'ajout, ni que les prix correspondent au prix unitaire payé. Ces statistiques et les dates restent personnelles : vérifiez-les avant tout partage. Ne partagez jamais le fichier de session, les jetons ou les données brutes. Redémarrez ensuite la skill dans Dockge, même si le diagnostic échoue.
+
 ## Configuration Alexa
 
 Le fichier `models/fr-FR-intents.json` contient le modèle d'interaction complet au format JSON de la console Alexa Developer pour `fr-FR`, avec le nom d'invocation `courses picnic`, les intents, les slots, le dialogue et les prompts d'élicitation. Chaque slot marqué `elicitationRequired` doit référencer un prompt non vide déclaré dans `prompts`, sinon Alexa refuse de construire le modèle. Dans la console Alexa Developer, remplace le modèle `fr-FR` par ce JSON si tu n'y as pas d'autres intents ou réglages à conserver ; sinon, fusionne les entrées nécessaires et garde une copie de sauvegarde. Enregistre et reconstruis le modèle pour activer notamment la question sur le prix du panier.
