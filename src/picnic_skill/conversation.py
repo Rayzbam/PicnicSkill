@@ -2,7 +2,7 @@ import hashlib
 import hmac
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from functools import lru_cache
 
@@ -115,6 +115,7 @@ class PicnicConversation:
         now=None,
         pending_lifetime_seconds=600,
         max_quantity=20,
+        favorites=None,
     ):
         self.gateway = gateway
         self.cart_adder = cart_adder
@@ -123,6 +124,11 @@ class PicnicConversation:
         self.now = now or time.time
         self.pending_lifetime_seconds = pending_lifetime_seconds
         self.max_quantity = max_quantity
+        self.favorites = favorites
+
+    def refresh_favorites(self):
+        if self.favorites is not None:
+            self.favorites.schedule_refresh()
 
     def cart_total(self):
         try:
@@ -138,6 +144,7 @@ class PicnicConversation:
     def add_product(
         self, user_id, session_id, search_term, quantity_value, locale=None
     ):
+        self.refresh_favorites()
         locale_parser = get_locale_parser(locale)
         patterns = _build_product_request_patterns(type(locale_parser))
         scope = self._scope(user_id, session_id)
@@ -207,7 +214,7 @@ class PicnicConversation:
                 if self._matches_product_format(
                     product.format, format_preference, locale_parser, patterns
                 )
-            ][:MAX_SEARCH_RESULTS]
+            ]
             if not products:
                 self.state_store.discard_pending(user_key, session_key)
                 return ConversationResponse(
@@ -218,8 +225,61 @@ class PicnicConversation:
                 )
         quantity = self._parse_quantity(quantity_value)
         expires_at = int(self.now()) + self.pending_lifetime_seconds
+        favorite = (
+            self.favorites.most_recent(products)
+            if self.favorites is not None
+            else None
+        )
+        favorite_notice = ""
+        if favorite is not None and (quantity is not None or quantity_value is None):
+            try:
+                current = self.gateway.get_article(favorite.product_id)
+            except (PicnicOperationError, PicnicProductUnavailable):
+                current = None
+            if (
+                current is None
+                or current.product_id != favorite.product_id
+                or current.price_cents is None
+                or not current.format
+                or (
+                    format_preference.is_active
+                    and not self._matches_product_format(
+                        current.format, format_preference, locale_parser, patterns
+                    )
+                )
+            ):
+                favorite_notice = (
+                    "Je ne peux pas vérifier votre achat récent. "
+                )
+            else:
+                favorite_quantity = quantity if quantity is not None else 1
+                saved = self.state_store.save_favorite_confirmation(
+                    user_key, session_key, term, current, favorite_quantity,
+                    products[:MAX_SEARCH_RESULTS], quantity, expires_at,
+                )
+                if not saved:
+                    return ConversationResponse(
+                        "Un ajout est déjà en cours. Vérifiez votre panier avant de réessayer."
+                    )
+                text = self._describe(current)
+                if (
+                    favorite.price_cents is not None
+                    and favorite.format is not None
+                    and self._normalize(favorite.format) == self._normalize(current.format)
+                ):
+                    text += (
+                        " Lors de votre dernier achat, son prix était de "
+                        f"{self._format_price(favorite.price_cents)} l'unité."
+                    )
+                unit = "unité" if favorite_quantity == 1 else "unités"
+                text += (
+                    f" Voulez-vous ajouter {favorite_quantity} {unit} "
+                    "de ce produit au panier ?"
+                )
+                return ConversationResponse(text, should_end_session=False)
+        products = products[:MAX_SEARCH_RESULTS]
         if len(products) > 1:
-            self.state_store.save_choices(
+            saved = self.state_store.save_choices(
                 user_key,
                 session_key,
                 term,
@@ -227,13 +287,17 @@ class PicnicConversation:
                 quantity,
                 expires_at,
             )
+            if not saved:
+                return ConversationResponse(
+                    "Un ajout est déjà en cours. Vérifiez votre panier avant de réessayer."
+                )
             return ConversationResponse(
-                self._choice_prompt(products[:MAX_SEARCH_RESULTS], quantity),
+                favorite_notice + self._choice_prompt(products[:MAX_SEARCH_RESULTS], quantity),
                 elicit_slot="choice",
                 should_end_session=False,
             )
         product = products[0]
-        self.state_store.save_quantity(
+        saved = self.state_store.save_quantity(
             user_key,
             session_key,
             term,
@@ -241,6 +305,10 @@ class PicnicConversation:
             quantity,
             expires_at,
         )
+        if not saved:
+            return ConversationResponse(
+                "Un ajout est déjà en cours. Vérifiez votre panier avant de réessayer."
+            )
         pending = PendingAction(
             status="quantity",
             search_term=term,
@@ -248,7 +316,10 @@ class PicnicConversation:
             quantity=quantity,
             expires_at=expires_at,
         )
-        return self._handle_quantity(user_key, session_key, pending, quantity_value)
+        response = self._handle_quantity(user_key, session_key, pending, quantity_value)
+        if favorite_notice:
+            return replace(response, text=favorite_notice + response.text)
+        return response
 
     def choose_product(self, user_id, session_id, choice_value, quantity_value=None):
         scope = self._scope(user_id, session_id)
@@ -342,7 +413,8 @@ class PicnicConversation:
 
     def _add_claimed_product(self, user_key, session_key, pending):
         try:
-            self.gateway.verify_current(pending.product)
+            if pending.status != "favorite_confirm":
+                self.gateway.verify_current(pending.product)
             self.cart_adder.add_product(
                 pending.product.product_id, pending.quantity
             )
@@ -376,7 +448,22 @@ class PicnicConversation:
         scope = self._scope(user_id, session_id)
         if scope is None:
             return ConversationResponse("D'accord. Aucun produit n'a été ajouté.")
-        removed = self.state_store.discard_pending(*scope)
+        fallback = self.state_store.decline_favorite(*scope)
+        if fallback is not None:
+            if fallback.status == "choose":
+                return ConversationResponse(
+                    self._choice_prompt(fallback.candidates, fallback.quantity),
+                    elicit_slot="choice",
+                    should_end_session=False,
+                )
+            return self._handle_quantity(
+                *scope, fallback,
+                str(fallback.quantity) if fallback.quantity is not None else None,
+            )
+        return self._discard_pending(*scope)
+
+    def _discard_pending(self, user_key, session_key):
+        removed = self.state_store.discard_pending(user_key, session_key)
         if removed:
             return ConversationResponse("D'accord. Aucun produit n'a été ajouté.")
         return ConversationResponse(
@@ -384,7 +471,10 @@ class PicnicConversation:
         )
 
     def cancel(self, user_id, session_id):
-        return self.refuse(user_id, session_id)
+        scope = self._scope(user_id, session_id)
+        if scope is None:
+            return ConversationResponse("D'accord. Aucun produit n'a été ajouté.")
+        return self._discard_pending(*scope)
 
     def cancel_addition(self, user_id, session_id):
         scope = self._scope(user_id, session_id)

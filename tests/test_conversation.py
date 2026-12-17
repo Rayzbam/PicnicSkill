@@ -1,3 +1,6 @@
+from dataclasses import replace
+from types import SimpleNamespace
+
 import pytest
 
 from picnic_skill.conversation import PicnicConversation
@@ -118,6 +121,180 @@ def make_conversation(tmp_path, gateway, now=None, cart_adder=None):
         b"test HMAC key with enough bytes for SHA-256",
         now=now,
     )
+
+
+class FakeFavorites:
+    def __init__(self, product_id="s200", price=125, format="1 L"):
+        self.favorite = SimpleNamespace(
+            product_id=product_id, format=format, price_cents=price
+        )
+        self.refreshes = 0
+        self.seen_ids = []
+
+    def schedule_refresh(self):
+        self.refreshes += 1
+
+    def most_recent(self, products):
+        self.seen_ids = [product.product_id for product in products]
+        if self.favorite.product_id in self.seen_ids:
+            return self.favorite
+        return None
+
+
+def test_favorite_is_confirmed_once_without_rechecking(tmp_path):
+    gateway = FakeGateway([PRODUCT, SECOND_PRODUCT, THIRD_PRODUCT])
+    adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=adder)
+    conversation.favorites = FakeFavorites()
+
+    result = conversation.add_product("user", "session", "lait", None)
+    assert "Lait entier" in result.text
+    assert "1,59 euros" in result.text
+    assert "1,25 euros" in result.text
+    assert "1 unité" in result.text
+    assert conversation.favorites.refreshes == 1
+    assert adder.additions == []
+    assert "Aucun produit exact" in conversation.confirm("user", "other").text
+
+    conversation.confirm("user", "session")
+    conversation.confirm("user", "session")
+    assert gateway.article_ids == ["s200"]
+    assert gateway.verified_ids == []
+    assert adder.additions == [("s200", 1)]
+
+
+@pytest.mark.parametrize("price,format", [(None, "1 L"), (125, None), (125, "2 L")])
+def test_uncertain_historical_price_is_not_announced(tmp_path, price, format):
+    conversation = make_conversation(tmp_path, FakeGateway([PRODUCT, SECOND_PRODUCT]))
+    conversation.favorites = FakeFavorites(price=price, format=format)
+
+    result = conversation.add_product("user", "session", "lait", "2")
+    assert "dernier achat" not in result.text
+    assert "2 unités" in result.text
+
+
+def test_favorite_refusal_offers_classic_three_results_and_preserves_quantity(tmp_path):
+    gateway = FakeGateway([PRODUCT, SECOND_PRODUCT, THIRD_PRODUCT])
+    adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=adder)
+    conversation.favorites = FakeFavorites()
+    conversation.add_product("user", "session", "lait", "2")
+
+    refused = conversation.refuse("user", "session")
+    assert refused.elicit_slot == "choice"
+    assert all(product.name in refused.text for product in (PRODUCT, SECOND_PRODUCT, THIRD_PRODUCT))
+    assert adder.additions == []
+    conversation.choose_product("user", "session", "1")
+    assert adder.additions == [("s100", 2)]
+    assert gateway.verified_ids == ["s100"]
+
+
+@pytest.mark.parametrize("quantity", [None, "3"])
+def test_single_favorite_refusal_restores_classic_quantity_flow(tmp_path, quantity):
+    gateway = FakeGateway(PRODUCT)
+    adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=adder)
+    conversation.favorites = FakeFavorites(product_id="s100")
+    conversation.add_product("user", "session", "lait", quantity)
+
+    refused = conversation.refuse("user", "session")
+    assert adder.additions == []
+    if quantity is None:
+        assert refused.elicit_slot == "quantity"
+        conversation.choose_product("user", "session", None, "1")
+    else:
+        assert "Voulez-vous ajouter ce produit exact" in refused.text
+    conversation.confirm("user", "session")
+    assert adder.additions == [("s100", int(quantity or "1"))]
+    assert gateway.verified_ids == ["s100"]
+
+
+def test_invalid_explicit_quantity_never_defaults_to_one_for_favorite(tmp_path):
+    gateway = FakeGateway(PRODUCT)
+    conversation = make_conversation(tmp_path, gateway)
+    conversation.favorites = FakeFavorites(product_id="s100")
+
+    response = conversation.add_product("user", "session", "lait", "21")
+    assert response.elicit_slot == "quantity"
+    assert gateway.article_ids == []
+    assert "Aucun produit exact" in conversation.confirm("user", "session").text
+
+
+def test_favorite_outside_filtered_format_is_not_selected(tmp_path):
+    gateway = FakeGateway([PACK_50CL_PRODUCT, PACK_1L_PRODUCT])
+    conversation = make_conversation(tmp_path, gateway)
+    conversation.favorites = FakeFavorites(product_id="s500")
+
+    conversation.add_product("user", "session", "lait 6 x 1 l", None)
+    assert conversation.favorites.seen_ids == ["s700"]
+    assert gateway.article_ids == []
+
+
+def test_favorite_is_found_beyond_first_three_filtered_results(tmp_path):
+    products = [
+        replace(PACK_1L_PRODUCT, product_id=f"s{index}", name=f"Lait {index}")
+        for index in range(4)
+    ]
+    gateway = FakeGateway(products)
+    conversation = make_conversation(tmp_path, gateway)
+    conversation.favorites = FakeFavorites(product_id="s3")
+
+    response = conversation.add_product("user", "session", "lait 6 x 1 l", None)
+    assert "Lait 3" in response.text
+    assert gateway.article_ids == ["s3"]
+    fallback = conversation.refuse("user", "session")
+    assert fallback.elicit_slot == "choice"
+    assert "Lait 3" not in fallback.text
+
+
+def test_failed_favorite_lookup_announces_classic_fallback(tmp_path):
+    gateway = FakeGateway([PRODUCT, SECOND_PRODUCT])
+    adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=adder)
+    conversation.favorites = FakeFavorites()
+
+    def fail(_product_id):
+        raise PicnicOperationError("unavailable")
+
+    gateway.get_article = fail
+    response = conversation.add_product("user", "session", "lait", None)
+    assert "ne peux pas vérifier votre achat récent" in response.text
+    assert response.elicit_slot == "choice"
+    assert adder.additions == []
+
+
+@pytest.mark.parametrize("current", [
+    None, replace(PRODUCT, product_id="wrong"), replace(PRODUCT, price_cents=None),
+    replace(PRODUCT, format=None),
+])
+def test_unverifiable_favorite_never_creates_confirmation(tmp_path, current):
+    gateway = FakeGateway(PRODUCT)
+    gateway.get_article = lambda _id: current
+    adder = FakeCartAdder()
+    conversation = make_conversation(tmp_path, gateway, cart_adder=adder)
+    conversation.favorites = FakeFavorites(product_id="s100")
+
+    response = conversation.add_product("user", "session", "lait", None)
+    assert "ne peux pas vérifier votre achat récent" in response.text
+    assert response.elicit_slot == "quantity"
+    conversation.confirm("user", "session")
+    assert adder.additions == []
+
+
+def test_favorite_expiration_and_cancel_never_add(tmp_path):
+    clock = [1000]
+    adder = FakeCartAdder()
+    conversation = make_conversation(
+        tmp_path, FakeGateway(PRODUCT), now=lambda: clock[0], cart_adder=adder
+    )
+    conversation.favorites = FakeFavorites(product_id="s100")
+    conversation.add_product("user", "session", "lait", None)
+    clock[0] += 601
+    conversation.confirm("user", "session")
+    conversation.add_product("user", "session", "lait", None)
+    conversation.cancel("user", "session")
+    conversation.confirm("user", "session")
+    assert adder.additions == []
 
 
 @pytest.mark.parametrize(

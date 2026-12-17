@@ -17,6 +17,7 @@ class PendingAction:
     quantity: int | None
     expires_at: int
     candidates: tuple[ProductSnapshot, ...] = ()
+    fallback_quantity: int | None = None
 
 
 class StateStore:
@@ -63,6 +64,10 @@ class StateStore:
                     ADD COLUMN candidates_json TEXT NOT NULL DEFAULT '[]'
                     """
                 )
+            if "fallback_quantity" not in columns:
+                connection.execute(
+                    "ALTER TABLE pending_actions ADD COLUMN fallback_quantity INTEGER"
+                )
         if self.path.exists():
             os.chmod(self.path, 0o600)
 
@@ -93,7 +98,7 @@ class StateStore:
     def save_quantity(
         self, user_key, session_key, search_term, product, quantity, expires_at
     ):
-        self._save(
+        return self._save(
             user_key,
             session_key,
             "quantity",
@@ -106,7 +111,7 @@ class StateStore:
     def save_choices(
         self, user_key, session_key, search_term, candidates, quantity, expires_at
     ):
-        self._save(
+        return self._save(
             user_key,
             session_key,
             "choose",
@@ -116,6 +121,55 @@ class StateStore:
             expires_at,
             candidates,
         )
+
+    def save_favorite_confirmation(
+        self, user_key, session_key, search_term, product, quantity,
+        candidates, fallback_quantity, expires_at,
+    ):
+        return self._save(
+            user_key, session_key, "favorite_confirm", search_term, product,
+            quantity, expires_at, candidates, fallback_quantity,
+        )
+
+    def decline_favorite(self, user_key, session_key):
+        now = int(self.now())
+        with self._lock, self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT * FROM pending_actions WHERE user_key = ? AND session_key = ?",
+                (user_key, session_key),
+            ).fetchone()
+            if row is None or row["status"] != "favorite_confirm":
+                return None
+            if row["expires_at"] <= now:
+                connection.execute(
+                    "DELETE FROM pending_actions WHERE user_key = ? AND session_key = ?",
+                    (user_key, session_key),
+                )
+                return None
+            candidates = self._candidates_from_row(row)
+            if not candidates:
+                raise ValueError("Favorite confirmation has no fallback candidates")
+            product = candidates[0]
+            connection.execute(
+                """
+                UPDATE pending_actions
+                SET status = ?, product_id = ?, product_name = ?, brand = ?,
+                    format = ?, price_cents = ?, quantity = fallback_quantity,
+                    fallback_quantity = NULL
+                WHERE user_key = ? AND session_key = ? AND status = 'favorite_confirm'
+                """,
+                (
+                    "choose" if len(candidates) > 1 else "quantity",
+                    product.product_id, product.name, product.brand,
+                    product.format, product.price_cents, user_key, session_key,
+                ),
+            )
+            updated = connection.execute(
+                "SELECT * FROM pending_actions WHERE user_key = ? AND session_key = ?",
+                (user_key, session_key),
+            ).fetchone()
+            return self._pending_from_row(updated)
 
     def select_candidate(self, user_key, session_key, choice_number):
         now = int(self.now())
@@ -128,7 +182,9 @@ class StateStore:
                 """,
                 (user_key, session_key),
             ).fetchone()
-            if row is None or row["status"] != "choose" or row["expires_at"] <= now:
+            if row is None or row["status"] != "choose":
+                return None
+            if row["expires_at"] <= now:
                 connection.execute(
                     "DELETE FROM pending_actions WHERE user_key = ? AND session_key = ?",
                     (user_key, session_key),
@@ -262,6 +318,7 @@ class StateStore:
         quantity,
         expires_at,
         candidates=(),
+        fallback_quantity=None,
     ):
         candidates_json = json.dumps(
             [
@@ -278,13 +335,13 @@ class StateStore:
             separators=(",", ":"),
         )
         with self._lock, self._connect() as connection:
-            connection.execute(
+            cursor = connection.execute(
                 """
                 INSERT INTO pending_actions (
                     user_key, session_key, status, search_term, product_id,
                     product_name, brand, format, price_cents, quantity, expires_at,
-                    candidates_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    candidates_json, fallback_quantity
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (user_key, session_key) DO UPDATE SET
                     status = excluded.status,
                     search_term = excluded.search_term,
@@ -295,7 +352,9 @@ class StateStore:
                     price_cents = excluded.price_cents,
                     quantity = excluded.quantity,
                     expires_at = excluded.expires_at,
-                    candidates_json = excluded.candidates_json
+                    candidates_json = excluded.candidates_json,
+                    fallback_quantity = excluded.fallback_quantity
+                WHERE pending_actions.status != 'processing'
                 """,
                 (
                     user_key,
@@ -310,8 +369,10 @@ class StateStore:
                     quantity,
                     expires_at,
                     candidates_json,
+                    fallback_quantity,
                 ),
             )
+            return cursor.rowcount == 1
 
     def get_pending(self, user_key, session_key):
         now = int(self.now())
@@ -351,16 +412,21 @@ class StateStore:
                 """,
                 (user_key, session_key),
             ).fetchone()
-            if row is None or row["status"] != "confirm" or row["expires_at"] <= now:
+            if row is None:
+                return None
+            if row["expires_at"] <= now:
                 connection.execute(
                     "DELETE FROM pending_actions WHERE user_key = ? AND session_key = ?",
                     (user_key, session_key),
                 )
                 return None
+            if row["status"] not in ("confirm", "favorite_confirm"):
+                return None
             cursor = connection.execute(
                 """
                 UPDATE pending_actions SET status = 'processing'
-                WHERE user_key = ? AND session_key = ? AND status = 'confirm'
+                WHERE user_key = ? AND session_key = ?
+                    AND status IN ('confirm', 'favorite_confirm')
                 """,
                 (user_key, session_key),
             )
@@ -435,6 +501,7 @@ class StateStore:
             quantity=row["quantity"],
             expires_at=row["expires_at"],
             candidates=StateStore._candidates_from_row(row),
+            fallback_quantity=row["fallback_quantity"],
         )
 
     @staticmethod

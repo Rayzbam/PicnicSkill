@@ -12,6 +12,11 @@ class Settings:
     home_assistant_url: str
     home_assistant_token: str
     picnic_config_entry_id: str
+    favorites_refresh_days: int = 7
+
+    def __post_init__(self):
+        if self.favorites_refresh_days < 1:
+            raise ValueError("PICNIC_FAVORITES_REFRESH_DAYS must be positive")
 
     @classmethod
     def from_env(cls):
@@ -40,4 +45,7 @@ class Settings:
             home_assistant_url=home_assistant_url,
             home_assistant_token=home_assistant_token,
             picnic_config_entry_id=picnic_config_entry_id,
+            favorites_refresh_days=int(
+                os.environ.get("PICNIC_FAVORITES_REFRESH_DAYS", "7")
+            ),
         )

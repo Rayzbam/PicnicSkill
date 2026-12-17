@@ -7,6 +7,7 @@ from flask import Flask, Response, jsonify, request
 
 from picnic_skill.config import Settings
 from picnic_skill.conversation import PicnicConversation
+from picnic_skill.favorites import FavoritesService
 from picnic_skill.home_assistant import HomeAssistantPicnicAdder
 from picnic_skill.picnic import PicnicGateway, PicnicSessionFile
 from picnic_skill.security import ReplayVerifier, SkillIdVerifier
@@ -59,7 +60,12 @@ def create_app(settings=None, gateway=None, state_store=None):
         settings.picnic_config_entry_id,
     )
     conversation = PicnicConversation(
-        gateway, cart_adder, state_store, settings.state_hmac_key
+        gateway, cart_adder, state_store, settings.state_hmac_key,
+        favorites=FavoritesService(
+            gateway,
+            settings.state_db_path.with_name("favorites.sqlite3"),
+            refresh_days=settings.favorites_refresh_days,
+        ),
     )
     skill_builder = SkillBuilder()
     for handler in (
@@ -70,7 +76,7 @@ def create_app(settings=None, gateway=None, state_store=None):
         NoHandler(conversation),
         CancelAdditionHandler(conversation),
         CancelHandler(conversation),
-        LaunchHandler(),
+        LaunchHandler(conversation),
         HelpHandler(conversation),
         FallbackHandler(conversation),
         SessionEndedHandler(conversation),
